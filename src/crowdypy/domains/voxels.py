@@ -264,11 +264,16 @@ class VoxelsAPI(Domain):
             raise ValueError(
                 "voxels.delete_until_complete takes a max_calls that is a whole number of 1 or more"
             )
+        # One copy, made before the first call: every call sends the selection as it was
+        # when this method was called, whatever the caller does to its mapping (or its input
+        # struct, or the chunk objects inside) while the calls are out. A removal that
+        # changed its selection halfway would remove what nobody asked for.
+        selection: dict[str, Any] = msgspec.to_builtins(input)
         edits = chunks = calls = 0
         dry_run = True
         complete = False
         while not complete and calls < max_calls:
-            answer = await self.delete(input)
+            answer = await self.delete(selection)
             calls += 1
             edits += int(answer["edits"])
             chunks += int(answer["chunks"])

@@ -141,6 +141,8 @@ _LAZY: dict[str, str] = {
     "move_from_error": "crowdypy.datacenter_redirect",
     "move_from_errors": "crowdypy.datacenter_redirect",
     "is_same_estate": "crowdypy.estate",
+    "may_follow": "crowdypy.estate",
+    "why_not_follow": "crowdypy.estate",
     "Endpoint": "crowdypy.rediscover",
     "create_bootstrap_rediscover": "crowdypy.rediscover",
     "create_mint_rediscover": "crowdypy.rediscover",
@@ -776,6 +778,12 @@ if TYPE_CHECKING:
     )
     from crowdypy.estate import (
         is_same_estate as is_same_estate,
+    )
+    from crowdypy.estate import (
+        may_follow as may_follow,
+    )
+    from crowdypy.estate import (
+        why_not_follow as why_not_follow,
     )
     from crowdypy.exec_gateway import (
         EXEC_CLOSE_ACCESS_ENDED as EXEC_CLOSE_ACCESS_ENDED,

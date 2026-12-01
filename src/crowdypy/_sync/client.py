@@ -61,7 +61,7 @@ from crowdypy._sync.domains.udp import UdpAPI
 from crowdypy._sync.domains.usage import UsageAPI
 from crowdypy._sync.domains.users import UsersAPI
 from crowdypy._sync.domains.voxels import VoxelsAPI
-from crowdypy.estate import is_same_estate
+from crowdypy.estate import why_not_follow
 from crowdypy._sync.graphql import GraphQLClient, graphql_endpoint
 from crowdypy._sync.grid_scope import GridScope
 from crowdypy._sync.kit.kit import GameKitClient
@@ -82,6 +82,29 @@ from crowdypy.session import TokenStore
 from crowdypy._sync.world import WorldClient
 
 __all__ = ["CrowdyClient", "create_crowdy_client"]
+
+
+#: How many refused addresses one client says of; past it, refusals are silent.
+_REFUSED_MOVES_SAID = 32
+
+
+def _downgrade_from(in_use: str, target: str) -> str | None:
+    """The scheme rule alone: why ``target`` may not follow ``in_use``, or ``None``."""
+    secure = ("https://", "wss://")
+    if in_use.lower().startswith(secure) and not target.lower().startswith(secure):
+        return "it is not https or wss, and the endpoint in use is"
+    return None
+
+
+def _address_for_log(url: str) -> str:
+    """A server-named address as a log line may show it: one line, at most 200 characters,
+    with anything before an ``@`` in its authority left out."""
+    text = " ".join(url.split())[:200]
+    scheme, sep, rest = text.partition("://")
+    if not sep:
+        return text
+    authority, slash, path = rest.partition("/")
+    return f"{scheme}://{authority.rpartition('@')[2]}{slash}{path}"
 
 
 def _ws_form(http_endpoint: str) -> str:
@@ -176,6 +199,9 @@ class CrowdyClient:
         #: The addresses this client could not reach lately: no re-discovery answer and no
         #: refresh answer that names one of them is followed.
         self._unreachable = UnreachableAddresses()
+        #: The server-named addresses this client refused to follow and has said so of, so
+        #: that an answer repeated at every refresh is logged once.
+        self._refused_moves: set[str] = set()
         self._rediscover_flight: SingleFlight[RediscoverResult] = SingleFlight()
         self._refresh_flight: SingleFlight[AppTokenResponse] = SingleFlight()
         self.graphql.set_wrong_datacenter_handler(self.move_to_datacenter)
@@ -286,11 +312,17 @@ class CrowdyClient:
             connection.disconnect()
         try:
             token = self.portal.refresh()
-        except BaseException:
+        except Exception:
             # The refresh failed, so the token the connection was signing with is still the
             # one this client holds, and it is as valid as it was. Until 0.42.0 the
             # connection stayed closed here, and a refresh that failed took the realtime
             # session with it. The refresh's error is the one raised.
+            #
+            # ``Exception``, so a cancelled refresh (asyncio's CancelledError, or a
+            # KeyboardInterrupt in the blocking client) opens nothing: a cancellation is
+            # obeyed at once, and a reconnect is an assignment over the network. The
+            # connection is then left closed and the client holds whichever token the
+            # refresh left it; ``client.udp.connect()`` opens it again under that token.
             if connection is not None and resume:
                 try:
                     connection.connect()
@@ -355,21 +387,16 @@ class CrowdyClient:
         """Follow a ``WRONG_DATACENTER`` refusal: move HTTP and realtime endpoints together.
 
         Returns ``False`` (and moves nothing) when the endpoint is the one already held,
-        so the transport's single retry cannot loop, and when a target is outside this
-        client's estate (:func:`crowdypy.estate.is_same_estate`).
+        so the transport's single retry cannot loop, and when the client may not follow the
+        target (:func:`crowdypy.estate.why_not_follow`: outside this client's estate,
+        another IP address, or ``http`` for a client on ``https``).
         """
         target = move.application_api_url
         if not target:
             return False
         endpoint = graphql_endpoint(target) or target
-        if endpoint == self.graphql.get_endpoint():
+        if not self._move_requests(endpoint, graphql_endpoint(move.application_api_ws_url)):
             return False
-        ws = graphql_endpoint(move.application_api_ws_url)
-        if not self._within_estate(endpoint, ws):
-            return False
-        self.graphql.set_endpoint(endpoint)
-        if ws:
-            self.ws_endpoint = ws
         if self.udp.connection is not None:
             # Assignment comes through the API client, so it now answers from the new
             # datacenter; without this the UDP session would stay in the old one.
@@ -377,14 +404,35 @@ class CrowdyClient:
         self._logger.info("moved to %s", move.app_datacenter or endpoint)
         return True
 
-    def _within_estate(self, *targets: str | None) -> bool:
-        # A move target comes from the server over an authenticated connection; this bounds
-        # what one compromised instance may ASK for, since the bearer token follows the move.
+    def _may_follow(self, *targets: str | None) -> bool:
+        """Whether this client may follow every one of ``targets``, addresses a server
+        named (:func:`crowdypy.estate.why_not_follow`). A refusal is logged once for each
+        address.
+
+        A move target comes from the server over an authenticated connection. The rule
+        bounds what one compromised instance may ASK for, since the bearer token follows the
+        move: an address on this client's estate, the same host when either is an IP
+        address, and ``https`` (``wss``) for a client that is on ``https`` (``wss``)."""
         current = self.graphql.get_endpoint()
         for target in targets:
-            if target and not is_same_estate(current, target):
-                self._logger.warning("refused a move to %s: outside this client's estate", target)
-                return False
+            if not target:
+                continue
+            why = why_not_follow(current, target)
+            if why is None and self.ws_endpoint is not None:
+                # The WebSocket endpoint in use counts too: a client on wss stays on wss.
+                why = _downgrade_from(self.ws_endpoint, target)
+            if why is None:
+                continue
+            said = f"{target} {why}"
+            if said not in self._refused_moves and len(self._refused_moves) < _REFUSED_MOVES_SAID:
+                self._refused_moves.add(said)
+                self._logger.warning(
+                    "refused to follow a server-named address (%s): %s; staying on %s",
+                    _address_for_log(target),
+                    why,
+                    current,
+                )
+            return False
         return True
 
     def active_app_id(self) -> str | None:
@@ -396,15 +444,20 @@ class CrowdyClient:
     def _move_requests(self, http: str, ws: str | None) -> bool:
         """Point requests at ``http`` (a GraphQL endpoint) and the WebSocket endpoint with
         them; False, with nothing moved, for the endpoint already held and for a target
-        outside this client's estate. A live realtime connection and an open subscription
-        are left as they are."""
+        this client may not follow (:meth:`_may_follow`). A live realtime connection and an
+        open subscription are left as they are.
+
+        THE ONE FUNCTION EVERY MOVE GOES THROUGH: a ``WRONG_DATACENTER`` refusal, a
+        re-discovery's answer, the fall back to the shared origin and a refresh's answer.
+        Anything new that follows an address a server names moves the client here, so that
+        the estate rule, the IP rule and the scheme rule hold for it."""
         if http == self.graphql.get_endpoint():
             return False
         # A client that has a WebSocket endpoint keeps it on the same instance: HTTP moving
         # alone would split one session over two instances.
         if ws is None and self.ws_endpoint is not None:
             ws = _ws_form(http)
-        if not self._within_estate(http, ws):
+        if not self._may_follow(http, ws):
             return False
         self.graphql.set_endpoint(http)
         if ws:
@@ -455,8 +508,8 @@ class CrowdyClient:
         (``discovery_url``) as its endpoint: that is the address that answered the question,
         where an instance's own name may be gone. Requests then go through the shared origin
         until something moves the client again (a ``WRONG_DATACENTER`` answer, a refresh's
-        answer, another re-discovery). The same-estate rule (:mod:`crowdypy.estate`) holds
-        for the fall back as for any move. A live realtime connection is left as it is.
+        answer, another re-discovery). The follow rule
+        (:func:`crowdypy.estate.why_not_follow`) holds for the fall back as for any move. A live realtime connection is left as it is.
 
         The result says whether the client ``moved``, the ``endpoint`` now in use, whether
         that is ``on_shared_origin``, and ``nowhere_else`` when the call asked and found no
@@ -557,7 +610,9 @@ class CrowdyClient:
 
         Nothing moves for an answer with no address, for the address already in use, for an
         address this client could not reach in the last minutes
-        (:meth:`rediscover_away_from`), and for one outside this client's estate. The
+        (:meth:`rediscover_away_from`), and for one this client may not follow
+        (:func:`crowdypy.estate.why_not_follow`: outside its estate, another IP address, or
+        ``http`` for a client on ``https``). The
         WebSocket endpoint moves with the requests, for subscriptions opened afterwards. A
         live realtime connection and an open subscription are left as they are: nothing is
         reassigned and nothing is closed.

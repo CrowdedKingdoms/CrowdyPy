@@ -128,14 +128,25 @@ def create_bootstrap_rediscover(
             headers["Authorization"] = f"Bearer {token}"
         body = msgspec.json.encode({"query": BOOTSTRAP_QUERY, "variables": {"appId": str(target)}})
         try:
+            # The question carries the bearer, so it goes to the shared origin and nowhere a
+            # redirect names: ``follow_redirects`` is off for this request whatever the
+            # caller's ``http_client`` does, and a 3xx is an answer that names no endpoint.
             if http_client is not None:
                 response = http_client.post(
-                    endpoint, content=body, headers=headers, timeout=timeout
+                    endpoint,
+                    content=body,
+                    headers=headers,
+                    timeout=timeout,
+                    follow_redirects=False,
                 )
             else:
-                with httpx.Client() as client:
+                with httpx.Client(follow_redirects=False) as client:
                     response = client.post(
-                        endpoint, content=body, headers=headers, timeout=timeout
+                        endpoint,
+                        content=body,
+                        headers=headers,
+                        timeout=timeout,
+                        follow_redirects=False,
                     )
             if response.status_code < 200 or response.status_code >= 300:
                 log.warning("Re-discovery via discovery_url failed: HTTP %s", response.status_code)

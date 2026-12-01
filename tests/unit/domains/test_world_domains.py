@@ -691,6 +691,57 @@ async def test_delete_until_complete_repeats_the_same_input_and_sums(
     assert [sent.variables for sent in api.sent] == [{"input": selection}] * 3
 
 
+async def test_delete_until_complete_sends_the_selection_as_it_was_when_it_was_called(
+    api: MockApi, graphql: AsyncGraphQLClient
+) -> None:
+    low = {"x": "-1", "y": "0", "z": "-1"}
+    selection: dict[str, Any] = {
+        "appId": "42",
+        "lowChunk": low,
+        "highChunk": {"x": "1", "y": "0", "z": "1"},
+        "dryRun": False,
+    }
+    asked = {"appId": "42", **BOX, "dryRun": False}
+    calls = 0
+
+    def responder(sent: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        # The caller changes its mapping, and a chunk object inside it, while a call is out.
+        selection["everything"] = True
+        selection.pop("lowChunk", None)
+        low["x"] = "-1000"
+        answer = {"dryRun": False, "edits": "5", "chunks": 1, "complete": calls == 3}
+        return {"data": {"deleteVoxelUpdates": answer}}
+
+    api.responder = responder
+    done = await VoxelsAPI(graphql).delete_until_complete(selection)
+    assert done.calls == 3
+    assert [sent.variables for sent in api.sent] == [{"input": asked}] * 3
+
+    # The input struct, and the chunk structs in it, are copied the same way.
+    calls = 0
+    struct = inputs.DeleteVoxelUpdatesInput(
+        app_id="42",
+        low_chunk=inputs.ChunkCoordinatesInput(x="-1", y="0", z="-1"),
+        high_chunk=inputs.ChunkCoordinatesInput(x="1", y="0", z="1"),
+        dry_run=False,
+    )
+
+    def mutating(sent: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        struct.dry_run = True
+        struct.low_chunk.x = "-1000"  # type: ignore[union-attr]
+        answer = {"dryRun": False, "edits": "5", "chunks": 1, "complete": calls == 2}
+        return {"data": {"deleteVoxelUpdates": answer}}
+
+    api.sent.clear()
+    api.responder = mutating
+    await VoxelsAPI(graphql).delete_until_complete(struct)
+    assert [sent.variables for sent in api.sent] == [{"input": asked}] * 2
+
+
 async def test_delete_until_complete_stops_at_max_calls_and_says_it_is_not_complete(
     api: MockApi, graphql: AsyncGraphQLClient
 ) -> None:

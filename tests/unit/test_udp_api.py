@@ -376,6 +376,40 @@ async def test_a_failed_gameplay_refresh_resumes_the_connection_under_the_token_
     await client.aclose()
 
 
+async def test_a_cancelled_gameplay_refresh_reconnects_nothing(world: World) -> None:
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if b"RefreshAppToken" in request.content:
+            started.set()
+            await never.wait()  # the refresh is out, and no answer comes
+        return world.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    await client.udp.connect(app_token(), **OPTIONS)
+    connection = client.udp.connection
+    assert connection is not None
+    refresh = asyncio.create_task(client.refresh_gameplay_token())
+    await started.wait()
+    refresh.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await refresh
+    # A cancellation is obeyed at once: no assignment was asked for, the connection is left
+    # closed, and the client holds the token it had.
+    assert world.count("ServerWithLeastClients") == 1
+    assert connection.state not in (ConnState.CONNECTING, ConnState.CONNECTED)
+    assert client.get_token() == TOKEN
+    # The caller opens it again under that token.
+    status = await client.udp.connect()
+    assert status.state in (ConnState.CONNECTING, ConnState.CONNECTED)
+    assert world.count("ServerWithLeastClients") == 2
+    await client.aclose()
+
+
 async def test_a_refresh_that_names_another_address_moves_requests_and_keeps_the_connection(
     world: World,
 ) -> None:
