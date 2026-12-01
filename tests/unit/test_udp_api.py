@@ -18,6 +18,7 @@ from crowdypy.client import AsyncCrowdyClient
 from crowdypy.datacenter_redirect import DatacenterMove
 from crowdypy.domains.portal import AppTokenResponse
 from crowdypy.errors import ApiFailure, CrowdyReplicationError, retry_wait_ms
+from crowdypy.rediscover import Endpoint
 from crowdypy.replication import ConnState
 from crowdypy.sync import CrowdyClient
 from crowdypy.wire import DecayRate, MessageType
@@ -208,6 +209,74 @@ async def test_a_refused_assignment_says_why_on_the_error_connect_raises(world: 
     assert status.state in (ConnState.CONNECTING, ConnState.CONNECTED)
     assert not connection.last_assignment_failure().failed()
     await client.udp.disconnect()
+    await client.aclose()
+
+
+async def test_a_busy_assignment_asks_nothing_more_until_the_caller_connects_again(
+    world: World,
+) -> None:
+    # PLATFORM_BUSY is an answer: the instance has not gone away, and it named a wait. So the
+    # assignment is asked once, and the discovery origin is not asked at all. Whoever
+    # connects again waits ``failure.retry_after_ms`` first.
+    asked: list[str | None] = []
+
+    async def rediscover(app_id: str | None) -> Endpoint | None:
+        asked.append(app_id)
+        return Endpoint("https://ck-2.example.test", None)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(world.handle)),
+        rediscover=rediscover,
+    )
+    world.refusal = {"code": "PLATFORM_BUSY", "retryAfterMs": 60_000}
+    with pytest.raises(CrowdyReplicationError) as refused:
+        await client.udp.connect(app_token(), **OPTIONS)
+    assert refused.value.failure is not None
+    assert refused.value.failure.platform_busy()
+    assert refused.value.failure.retry_after_ms == 30_000  # the hint, 30 seconds at most
+    assert world.count("ServerWithLeastClients") == 1
+    assert asked == []
+    assert client.graphql_endpoint == "https://ck.example.test/graphql"
+
+    # Any other refused assignment still asks where the app lives, once, and asks again there.
+    world.refusal = {"code": "INTERNAL_SERVER_ERROR"}
+    with pytest.raises(CrowdyReplicationError):
+        await client.udp.connect()
+    assert asked == ["7"]
+    assert world.count("ServerWithLeastClients") == 3
+    await client.udp.disconnect()
+    await client.aclose()
+
+
+async def test_an_assignment_that_ended_the_request_paths_count_asks_discovery_once(
+    world: World,
+) -> None:
+    # The request path counts unanswered requests and may move the client itself. When the
+    # assignment was the last of that count, the discovery origin has been asked already:
+    # the assignment is asked again at the new endpoint, and discovery is not asked twice.
+    asked: list[str | None] = []
+
+    async def rediscover(app_id: str | None) -> Endpoint | None:
+        asked.append(app_id)
+        return Endpoint("https://ck-2.example.test", None)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ck.example.test":
+            raise httpx.ConnectError("connection refused", request=request)
+        return world.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        rediscover=rediscover,
+        rediscover_after_failures=1,
+    )
+    status = await client.udp.connect(app_token(), **OPTIONS)
+    assert status.server_client_port == world.port
+    assert asked == ["7"]
+    assert client.graphql_endpoint == "https://ck-2.example.test/graphql"
+    assert world.count("ServerWithLeastClients") == 1  # the one that reached an instance
     await client.aclose()
 
 

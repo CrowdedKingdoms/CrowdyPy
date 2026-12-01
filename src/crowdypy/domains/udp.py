@@ -23,8 +23,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from crowdypy._dropped_read import got_no_answer
 from crowdypy.domains.portal import AppTokenResponse, CurrentServer
-from crowdypy.errors import CrowdyError, CrowdyRealtimeError, CrowdyReplicationError
+from crowdypy.errors import (
+    CrowdyError,
+    CrowdyRealtimeError,
+    CrowdyReplicationError,
+    platform_busy_of,
+)
 from crowdypy.replication import (
     HANDLER_NAMES,
     KEEP_SPEAKERS,
@@ -65,12 +71,24 @@ class _GameSessionProvider:
         self._app_id = app_id
 
     async def assign_server(self) -> Assignment:
+        asked_at = self._client.graphql_endpoint
         try:
             return await self._assign_once()
-        except CrowdyError:
-            # Assignment goes through the API client, so a failure here often means the
-            # instance it is pinned to went away; only a move can recover from that.
-            if not await self._client.rediscover_endpoint(self._app_id):
+        except CrowdyError as error:
+            # The platform said it was busy (PLATFORM_BUSY). It answered, so the instance has
+            # not gone away, and it asked for a wait: nothing more is asked of it now, at the
+            # discovery origin or here. The refusal goes to the connection with its code and
+            # its retryAfterMs (``last_assignment_failure()``), and whoever connects again
+            # waits that long first.
+            if platform_busy_of(error) is not None:
+                raise
+            # Assignment goes through the API client, so any other failure here often means
+            # the instance it is pinned to went away; only a move can recover from that. The
+            # request path counts unanswered requests too, and may have moved the client
+            # already when this one was the last of its count: then the discovery origin has
+            # been asked, and asking again would only name the endpoint now held.
+            moved = got_no_answer(error) and self._client.graphql_endpoint != asked_at
+            if not moved and not await self._client.rediscover_endpoint(self._app_id):
                 raise
             return await self._assign_once()
 

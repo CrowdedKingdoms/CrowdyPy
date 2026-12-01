@@ -12,7 +12,7 @@ blocking code.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
@@ -20,12 +20,14 @@ import httpx
 import msgspec
 
 from crowdypy._default_origin import CROWDY_DEFAULT_HTTP_ORIGIN
+from crowdypy._dropped_read import got_no_answer
 from crowdypy._operation import Operation
 from crowdypy._version import __version__
 from crowdypy.datacenter_redirect import DatacenterMove, move_from_errors
 from crowdypy.errors import (
     APP_UNAVAILABLE_CODE,
     CrowdyAppUnavailableError,
+    CrowdyError,
     CrowdyGraphQLError,
     CrowdyHttpError,
     CrowdyNetworkError,
@@ -35,9 +37,16 @@ from crowdypy.errors import (
 from crowdypy.lb_cookie import LbCookieStore
 from crowdypy.session import SessionStore
 
-__all__ = ["AsyncGraphQLClient", "WrongDatacenterHandler", "graphql_endpoint"]
+__all__ = [
+    "AsyncGraphQLClient",
+    "UnansweredHandler",
+    "WrongDatacenterHandler",
+    "graphql_endpoint",
+]
 
 WrongDatacenterHandler = Callable[[DatacenterMove], bool]
+#: Called when requests in a row got no answer from the endpoint (``set_unanswered_handler``).
+UnansweredHandler = Callable[[], Awaitable[None]]
 
 _USER_AGENT = f"crowdypy/{__version__}"
 _JSON_DECODER = msgspec.json.Decoder()
@@ -99,6 +108,11 @@ class AsyncGraphQLClient:
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(cookies=_no_cookie_jar())
         self._on_wrong_datacenter = on_wrong_datacenter
+        self._on_unanswered: UnansweredHandler | None = None
+        self._unanswered_limit = 0
+        #: Requests in a row that no answer came to (reset by any answer, a refusal included).
+        self._unanswered = 0
+        self._asking = False
 
     @property
     def endpoint(self) -> str:
@@ -113,6 +127,18 @@ class AsyncGraphQLClient:
 
     def set_wrong_datacenter_handler(self, handler: WrongDatacenterHandler | None) -> None:
         self._on_wrong_datacenter = handler
+
+    def set_unanswered_handler(self, handler: UnansweredHandler | None, after: int = 3) -> None:
+        """Call ``handler`` once ``after`` requests in a row got no answer from the endpoint
+        (a network failure, a timeout, or a gateway's 502, 503 or 504 with no GraphQL
+        errors), and again after every ``after`` more. Under direct connect the endpoint
+        names one API instance, and a client that only makes requests has no socket to tell
+        it that the instance went away. The client's handler asks the discovery origin where
+        to go. Any answer, a refusal included, starts the count again. The request that
+        reached the count still raises its own error: it is not sent again."""
+        self._on_unanswered = handler
+        self._unanswered_limit = max(1, after)
+        self._unanswered = 0
 
     async def request(
         self, operation: Operation, variables: Mapping[str, Any] | None = None
@@ -166,6 +192,36 @@ class AsyncGraphQLClient:
         await self._attempt("{ __typename }", None, None)
 
     async def _attempt(
+        self, document: str, variables: Mapping[str, Any] | None, operation_name: str | None
+    ) -> Any:
+        try:
+            result = await self._send(document, variables, operation_name)
+        except CrowdyError as error:
+            if not got_no_answer(error):
+                self._unanswered = 0  # a refusal is an answer: the endpoint is there
+                raise
+            await self._count_unanswered()
+            raise
+        self._unanswered = 0
+        return result
+
+    async def _count_unanswered(self) -> None:
+        self._unanswered += 1
+        handler = self._on_unanswered
+        # One handler at a time: a handler that asks through this transport, and fails,
+        # must not start itself again.
+        if handler is None or self._asking or self._unanswered < self._unanswered_limit:
+            return
+        self._unanswered = 0
+        self._asking = True
+        try:
+            await handler()
+        except Exception:  # the request's own error is what the caller is owed
+            self._logger.warning("the unanswered-requests handler failed", exc_info=True)
+        finally:
+            self._asking = False
+
+    async def _send(
         self, document: str, variables: Mapping[str, Any] | None, operation_name: str | None
     ) -> Any:
         headers = {"Content-Type": "application/json", "User-Agent": _USER_AGENT}

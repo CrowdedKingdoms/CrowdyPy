@@ -125,6 +125,12 @@ class AsyncCrowdyClient:
         self._rediscover_flight: AsyncSingleFlight[bool] = AsyncSingleFlight()
         self._refresh_flight: AsyncSingleFlight[AppTokenResponse] = AsyncSingleFlight()
         self.graphql.set_wrong_datacenter_handler(self.move_to_datacenter)
+        if self._rediscover is not None:
+            # A client that only makes requests has no socket and no realtime connection to
+            # tell it that its instance went away, so the request path counts for itself.
+            self.graphql.set_unanswered_handler(
+                self._rediscover_after_unanswered, rediscover_after_failures
+            )
 
         self.auth = AuthAPI(self.graphql, self.session)
         self.users = UsersAPI(self.graphql)
@@ -204,7 +210,8 @@ class AsyncCrowdyClient:
         self.session.set_token(token.token)
 
     async def refresh_gameplay_token(self) -> AppTokenResponse:
-        """Refresh this game client's app token; concurrent callers share one refresh."""
+        """Refresh this game client's app token; concurrent callers share one refresh. A
+        refresh that got no answer is sent again with the same token (``portal.refresh``)."""
         return await self._refresh_flight.run(self._perform_gameplay_token_refresh)
 
     async def _perform_gameplay_token_refresh(self) -> AppTokenResponse:
@@ -306,10 +313,27 @@ class AsyncCrowdyClient:
                 return False
         return True
 
+    async def _rediscover_after_unanswered(self) -> None:
+        # ``rediscover_after_failures`` requests in a row got no answer from the endpoint.
+        app_id = self.app_token.app_id if self.app_token is not None else None
+        before = self.graphql.get_endpoint()
+        if await self.rediscover_endpoint(app_id):
+            self._logger.warning(
+                "%s stopped answering; re-discovery moved this client to %s",
+                before,
+                self.graphql.get_endpoint(),
+            )
+
     async def rediscover_endpoint(self, app_id: str | None) -> bool:
         """Ask the discovery origin where this app lives now; True when the client moved.
 
-        Concurrent triggers (a failed assignment, a dead socket) share one attempt.
+        Concurrent triggers (a failed assignment, requests that got no answer) share one
+        attempt. The request path triggers it itself (0.42.0): after
+        ``rediscover_after_failures`` requests in a row that no answer came to, a client
+        built with ``discovery_url`` (or ``rediscover``) asks, with the app of the app token
+        given to :meth:`set_app_token`. The answer may name the endpoint the client already
+        holds, and then nothing moves: the next ``rediscover_after_failures`` unanswered
+        requests ask again.
         """
         if self._rediscover is None:
             return False

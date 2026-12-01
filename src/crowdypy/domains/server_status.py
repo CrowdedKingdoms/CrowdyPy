@@ -17,6 +17,14 @@ class ServerStatusAPI(Domain):
 
         The native replication client calls this itself when it connects; the answer
         carries ``ip4``/``ip6`` and the ``clientPort`` to send signed datagrams to.
+
+        The SDK asks once. It asks again by itself only after ``WRONG_DATACENTER``, once, at
+        the endpoint that refusal names, and (through ``client.udp``) once after a failure
+        that moved the client to another instance. When the platform is busy the call is
+        refused ``PLATFORM_BUSY`` with a wait (``platform_busy_of(error).retry_after_ms``),
+        and the SDK does not ask again: wait ``retry_wait_ms`` of it (the hint, 30 seconds at
+        most) before you do, and ask from one place only, so no second path asks during the
+        wait.
         """
         result: dict[str, Any] | None = await self._request(ops.SERVER_WITH_LEAST_CLIENTS)
         return result

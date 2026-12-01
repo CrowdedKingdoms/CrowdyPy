@@ -27,8 +27,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import msgspec
 
+from crowdypy._dropped_read import got_no_answer
 from crowdypy._operation import inline_operation
-from crowdypy._sync.domains._base import Domain, omit_none
+from crowdypy._sync.domains._base import Domain, omit_none, sleep
+from crowdypy.errors import CrowdyError
 from crowdypy._sync.graphql import GraphQLClient
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import SessionStore
@@ -36,6 +38,7 @@ from crowdypy.utils import bigint
 from crowdypy.domains.portal import AcceptedLegalDocument, AppAuthorizationGrant, AppRuntimeGate, AppTokenResponse, AuthorizedServer, CurrentServer, MemoryPkceStore, MinecraftChallenge, PkceStore, PortalConsentRequiredError  # one class in both clients
 
 __all__ = [
+    "APP_TOKEN_REFRESH_RESEND_WAITS_MS",
     "AcceptedLegalDocument",
     "AppAuthorizationGrant",
     "AppRuntimeGate",
@@ -213,6 +216,9 @@ SIGN_IN_WITH_MINECRAFT = inline_operation(
 )
 #: What every org token starts with: an organization's server credential, never a device's.
 ORG_TOKEN_PREFIX = "cko_"
+#: How long :meth:`PortalAPI.refresh` waits before it sends a refresh again after one that
+#: got no answer, in milliseconds: one entry for each resend, so two resends at most.
+APP_TOKEN_REFRESH_RESEND_WAITS_MS: tuple[int, ...] = (500, 2_000)
 PORTAL_CONSENT = inline_operation(
     "PortalConsent",
     "query",
@@ -484,13 +490,47 @@ class PortalAPI(Domain):
         to) the Game API also authorizes the new token on that server and answers
         ``authorized_server``: when it is set, keep the socket and sign with the new
         token; when it is ``None``, place again.
+
+        **A refresh whose answer never arrives is sent again** (0.42.0, Application API
+        v2.95.0). After a refresh the old token stays valid for one minute, or until its own
+        expiry if that is sooner, and a refresh sent again with the old token in that minute
+        answers the same new token. So when a refresh gets no answer (a network failure, a
+        timeout, or a gateway's 502, 503 or 504), this method sends it again with the token
+        it still holds, up to twice, 0.5 and 2 seconds apart, and then raises the last
+        failure. A refusal is an answer and is never sent again. If every send fails, the
+        token on this client is unchanged: call ``refresh()`` again within the minute and
+        the answer is the same new token. After the minute the old token is refused and the
+        player signs in again. Signing out with either token ends both. An Application API
+        older than v2.95.0 ends the old token at once, so there a resend after a lost answer
+        is refused.
         """
-        if current_server is None:
-            payload = self._request(REFRESH_APP_TOKEN, {})
-        else:
-            payload = self._request(
-                REFRESH_APP_TOKEN_ON_SERVER, {"currentServer": _server_input(current_server)}
-            )
+        operation = REFRESH_APP_TOKEN
+        variables: dict[str, Any] = {}
+        if current_server is not None:
+            operation = REFRESH_APP_TOKEN_ON_SERVER
+            variables = {"currentServer": _server_input(current_server)}
+        # SENT AGAIN WHEN NO ANSWER CAME. Until Application API v2.95.0 the old token ended
+        # the moment the new one existed, so a refresh whose answer was lost could not be sent
+        # again: the resend was refused, and the SDK sent every mutation once. From v2.95.0
+        # the old token lives one more minute and a refresh with it answers the same new
+        # token, so a resend with the token still held is safe. Only for no answer at all
+        # (``got_no_answer``): a refusal is the API's answer. Not sent again if the session's
+        # token changed during the wait (a sign-out, another sign-in): the transport reads
+        # the bearer for each request, and the resend would refresh a token this call was
+        # never about.
+        held = self._session.get_token()
+        resends = 0
+        while True:
+            try:
+                payload = self._request(operation, variables)
+                break
+            except CrowdyError as error:
+                if resends >= len(APP_TOKEN_REFRESH_RESEND_WAITS_MS) or not got_no_answer(error):
+                    raise
+                sleep(APP_TOKEN_REFRESH_RESEND_WAITS_MS[resends] / 1000)
+                if self._session.get_token() != held:
+                    raise
+            resends += 1
         token = msgspec.convert(payload, AppTokenResponse)
         self._session.set_token(token.token)
         return token
