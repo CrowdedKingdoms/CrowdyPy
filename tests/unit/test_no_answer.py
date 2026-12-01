@@ -34,6 +34,7 @@ from crowdypy.errors import (
     CrowdyTimeoutError,
 )
 from crowdypy.graphql import AsyncGraphQLClient
+from crowdypy.reach import UnreachableEndpoint
 from crowdypy.rediscover import Endpoint
 from crowdypy.sync import CrowdyClient
 
@@ -249,16 +250,23 @@ async def test_the_transport_calls_its_handler_after_requests_in_a_row_got_no_an
     script = Script(refused)
     graphql = transport(script, AuthState())
     called: list[int] = []
+    reports: list[UnreachableEndpoint] = []
 
-    async def handler() -> None:
+    async def handler(gone: UnreachableEndpoint) -> None:
         called.append(len(script.sent))
+        reports.append(gone)
 
-    graphql.set_unanswered_handler(handler, 3)
+    graphql.set_unreachable_handler(handler, 3)
     for _ in range(7):
         with pytest.raises(CrowdyNetworkError):  # each request still raises its own error
             await graphql.request(ops.ME)
     assert called == [3, 6]
     assert len(script.sent) == 7, "no request is sent again"
+    # The handler is told which endpoint, how many, and the last failure on one line.
+    assert reports[0].endpoint == "https://ck-1.example.test/graphql"
+    assert reports[0].failures == 3
+    assert "connection refused" in reports[0].last_error
+    assert "\n" not in reports[0].last_error
 
 
 async def test_any_answer_starts_the_count_again() -> None:
@@ -278,10 +286,10 @@ async def test_any_answer_starts_the_count_again() -> None:
     graphql = transport(script, AuthState())
     called: list[int] = []
 
-    async def handler() -> None:
+    async def handler(gone: UnreachableEndpoint) -> None:
         called.append(len(script.sent))
 
-    graphql.set_unanswered_handler(handler, 3)
+    graphql.set_unreachable_handler(handler, 3)
     for _ in range(11):
         with contextlib.suppress(CrowdyError):
             await graphql.request(ops.ME)
@@ -292,12 +300,12 @@ async def test_a_failing_handler_leaves_the_requests_own_error() -> None:
     graphql = transport(Script(timed_out), AuthState())
     calls = 0
 
-    async def handler() -> None:
+    async def handler(gone: UnreachableEndpoint) -> None:
         nonlocal calls
         calls += 1
         raise RuntimeError("discovery is down too")
 
-    graphql.set_unanswered_handler(handler, 1)
+    graphql.set_unreachable_handler(handler, 1)
     with pytest.raises(CrowdyTimeoutError):
         await graphql.request(ops.ME)
     assert calls == 1
@@ -308,17 +316,65 @@ async def test_a_handler_that_asks_through_the_same_transport_is_not_started_aga
     graphql = transport(script, AuthState())
     depth = 0
 
-    async def handler() -> None:
+    async def handler(gone: UnreachableEndpoint) -> None:
         nonlocal depth
         depth += 1
         with pytest.raises(CrowdyNetworkError):
             await graphql.request(ops.ME)
 
-    graphql.set_unanswered_handler(handler, 1)
+    graphql.set_unreachable_handler(handler, 1)
     with pytest.raises(CrowdyNetworkError):
         await graphql.request(ops.ME)
     assert depth == 1
     assert len(script.sent) == 2
+    # While the handler ran, the failure inside it counted for nothing: the next one is
+    # the first of a new count, and calls the handler again.
+    with pytest.raises(CrowdyNetworkError):
+        await graphql.request(ops.ME)
+    assert depth == 2
+
+
+async def test_a_move_starts_the_count_again_and_a_request_sent_before_it_counts_for_nothing() -> (
+    None
+):
+    script = Script(refused)
+    graphql = transport(script, AuthState())
+    called: list[UnreachableEndpoint] = []
+
+    async def handler(gone: UnreachableEndpoint) -> None:
+        called.append(gone)
+
+    graphql.set_unreachable_handler(handler, 3)
+    for _ in range(2):
+        with pytest.raises(CrowdyNetworkError):
+            await graphql.request(ops.ME)
+    graphql.set_endpoint("https://ck-2.example.test/graphql")
+    # A request that names the endpoint the client left reports on that endpoint.
+    for _ in range(3):
+        with pytest.raises(CrowdyNetworkError):
+            await graphql.request(ops.ME, endpoint="https://ck-1.example.test/graphql")
+    assert called == []
+    for _ in range(2):
+        with pytest.raises(CrowdyNetworkError):
+            await graphql.request(ops.ME)
+    assert called == []
+    with pytest.raises(CrowdyNetworkError):
+        await graphql.request(ops.ME)
+    assert [gone.endpoint for gone in called] == ["https://ck-2.example.test/graphql"]
+
+
+async def test_no_handler_or_a_count_of_zero_counts_nothing() -> None:
+    graphql = transport(Script(refused), AuthState())
+    called: list[UnreachableEndpoint] = []
+
+    async def handler(gone: UnreachableEndpoint) -> None:
+        called.append(gone)
+
+    graphql.set_unreachable_handler(handler, 0)
+    for _ in range(5):
+        with pytest.raises(CrowdyNetworkError):
+            await graphql.request(ops.ME)
+    assert called == []
 
 
 def app_token() -> Any:

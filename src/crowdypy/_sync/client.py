@@ -13,6 +13,7 @@ Async source: ``crowdypy._sync.client.CrowdyClient`` is generated from this modu
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import httpx
@@ -65,12 +66,31 @@ from crowdypy._sync.graphql import GraphQLClient, graphql_endpoint
 from crowdypy._sync.grid_scope import GridScope
 from crowdypy._sync.kit.kit import GameKitClient
 from crowdypy.lb_cookie import LbCookieStore
-from crowdypy._sync.rediscover import RediscoverFn, create_bootstrap_rediscover
+from crowdypy.reach import (
+    RediscoverResult,
+    UnreachableAddresses,
+    UnreachableEndpoint,
+    address_key,
+)
+from crowdypy._sync.rediscover import (
+    REDISCOVER_PROBE_TIMEOUT_S,
+    RediscoverFn,
+    create_bootstrap_rediscover,
+)
 from crowdypy.replication import ConnState, token_material
 from crowdypy.session import TokenStore
 from crowdypy._sync.world import WorldClient
 
 __all__ = ["CrowdyClient", "create_crowdy_client"]
+
+
+def _ws_form(http_endpoint: str) -> str:
+    """``https://`` as ``wss://`` and ``http://`` as ``ws://``; anything else as it is."""
+    if http_endpoint.startswith("https://"):
+        return "wss://" + http_endpoint[len("https://") :]
+    if http_endpoint.startswith("http://"):
+        return "ws://" + http_endpoint[len("http://") :]
+    return http_endpoint
 
 
 class CrowdyClient:
@@ -87,7 +107,7 @@ class CrowdyClient:
         ws_url: str | None = None,
         graphql_endpoint_url: str | None = None,
         ws_endpoint_url: str | None = None,
-        timeout: float = 60.0,
+        timeout: float | None = None,
         token_store: TokenStore | None = None,
         logger: logging.Logger | None = None,
         lb_cookie_store: LbCookieStore | None = None,
@@ -96,7 +116,18 @@ class CrowdyClient:
         discovery_url: str | None = None,
         rediscover: RediscoverFn | None = None,
         rediscover_after_failures: int = 3,
+        app_id: str | int | None = None,
     ) -> None:
+        """``timeout`` is how long a request waits for its answer, in seconds (60 when left
+        out; a refresh then waits 10, see ``portal.refresh``).
+
+        ``discovery_url`` is the shared origin (``mint_app_token``'s ``discovery_url``): with
+        it, or with a ``rediscover`` of your own, the client finds its app again when
+        ``rediscover_after_failures`` requests in a row got no answer (0 switches the count
+        off). ``app_id`` is the app this client plays, for a client that only makes requests
+        and was not given its token with :meth:`set_app_token`: re-discovery asks where that
+        app is served.
+        """
         self._logger = logger or logging.getLogger("crowdypy")
         configured = any(
             value and value.strip()
@@ -118,25 +149,49 @@ class CrowdyClient:
         self.ws_endpoint: str | None = ws_endpoint_url or graphql_endpoint(ws_url)
         self.discovery_url = discovery_url
         self.rediscover_after_failures = rediscover_after_failures
+        #: The app this client plays when it holds no app token that says
+        #: (:meth:`active_app_id`).
+        self.app_id: str | None = None if app_id is None else str(app_id)
+        #: Whether re-discovery is the client's own question to ``discovery_url``, whose
+        #: answer proves the shared origin answers; a ``rediscover`` of the caller's does not.
+        self._asks_shared_origin = rediscover is None and bool(discovery_url)
         self._rediscover: RediscoverFn | None = rediscover or (
-            create_bootstrap_rediscover(discovery_url, self.session.get_token, logger=self._logger)
+            create_bootstrap_rediscover(
+                discovery_url,
+                self.session.get_token,
+                # Through the HTTP client this client was given, when it was given one: what
+                # reaches the API for its requests (a proxy, a trust store) reaches the
+                # shared origin for this question.
+                http_client=http_client,
+                # The client's own timeout when that is shorter: the question is one small
+                # query, asked on the path of a request that has just failed.
+                timeout=REDISCOVER_PROBE_TIMEOUT_S
+                if timeout is None
+                else min(timeout, REDISCOVER_PROBE_TIMEOUT_S),
+                logger=self._logger,
+            )
             if discovery_url
             else None
         )
-        self._rediscover_flight: SingleFlight[bool] = SingleFlight()
+        #: The addresses this client could not reach lately: no re-discovery answer and no
+        #: refresh answer that names one of them is followed.
+        self._unreachable = UnreachableAddresses()
+        self._rediscover_flight: SingleFlight[RediscoverResult] = SingleFlight()
         self._refresh_flight: SingleFlight[AppTokenResponse] = SingleFlight()
         self.graphql.set_wrong_datacenter_handler(self.move_to_datacenter)
         if self._rediscover is not None:
             # A client that only makes requests has no socket and no realtime connection to
             # tell it that its instance went away, so the request path counts for itself.
-            self.graphql.set_unanswered_handler(
-                self._rediscover_after_unanswered, rediscover_after_failures
+            self.graphql.set_unreachable_handler(
+                self._rediscover_after_unreachable, rediscover_after_failures
             )
 
         self.auth = AuthAPI(self.graphql, self.session)
         self.users = UsersAPI(self.graphql)
         self.apps = AppsAPI(self.graphql)
-        self.portal = PortalAPI(self.graphql, self.session, pkce_store)
+        self.portal = PortalAPI(
+            self.graphql, self.session, pkce_store, on_refresh=self.follow_refresh_answer
+        )
         self.discovery = DiscoveryDomain(self.graphql)
         self.platform = PlatformAPI(self.graphql)
         self.organizations = OrganizationsAPI(self.graphql)
@@ -212,7 +267,10 @@ class CrowdyClient:
 
     def refresh_gameplay_token(self) -> AppTokenResponse:
         """Refresh this game client's app token; concurrent callers share one refresh. A
-        refresh that got no answer is sent again with the same token (``portal.refresh``)."""
+        refresh that got no answer is sent again with the same token, and the client's
+        requests follow the address the answer names (``portal.refresh``). A live realtime
+        connection is closed for the refresh and opened under the new token; when the
+        refresh fails, it is opened again under the token it had (0.42.0)."""
         return self._refresh_flight.run(self._perform_gameplay_token_refresh)
 
     def _perform_gameplay_token_refresh(self) -> AppTokenResponse:
@@ -226,7 +284,22 @@ class CrowdyClient:
         )
         if connection is not None and resume:
             connection.disconnect()
-        token = self.portal.refresh()
+        try:
+            token = self.portal.refresh()
+        except BaseException:
+            # The refresh failed, so the token the connection was signing with is still the
+            # one this client holds, and it is as valid as it was. Until 0.42.0 the
+            # connection stayed closed here, and a refresh that failed took the realtime
+            # session with it. The refresh's error is the one raised.
+            if connection is not None and resume:
+                try:
+                    connection.connect()
+                except Exception:
+                    self._logger.warning(
+                        "the realtime connection could not be resumed after a failed refresh",
+                        exc_info=True,
+                    )
+            raise
         self.app_token = token
         if connection is not None and resume:
             connection.set_token(token_material(token))
@@ -314,50 +387,204 @@ class CrowdyClient:
                 return False
         return True
 
-    def _rediscover_after_unanswered(self) -> None:
+    def active_app_id(self) -> str | None:
+        """The app this client plays: the app of the app token given to
+        :meth:`set_app_token` (or held since a refresh), otherwise the ``app_id`` the client
+        was built with. ``None`` when neither names one. Re-discovery asks about it."""
+        return self.app_token.app_id if self.app_token is not None else self.app_id
+
+    def _move_requests(self, http: str, ws: str | None) -> bool:
+        """Point requests at ``http`` (a GraphQL endpoint) and the WebSocket endpoint with
+        them; False, with nothing moved, for the endpoint already held and for a target
+        outside this client's estate. A live realtime connection and an open subscription
+        are left as they are."""
+        if http == self.graphql.get_endpoint():
+            return False
+        # A client that has a WebSocket endpoint keeps it on the same instance: HTTP moving
+        # alone would split one session over two instances.
+        if ws is None and self.ws_endpoint is not None:
+            ws = _ws_form(http)
+        if not self._within_estate(http, ws):
+            return False
+        self.graphql.set_endpoint(http)
+        if ws:
+            self.ws_endpoint = ws
+        return True
+
+    def _rediscover_after_unreachable(self, gone: UnreachableEndpoint) -> None:
         # ``rediscover_after_failures`` requests in a row got no answer from the endpoint.
-        app_id = self.app_token.app_id if self.app_token is not None else None
-        before = self.graphql.get_endpoint()
-        if self.rediscover_endpoint(app_id):
+        # It is named to the re-discovery, so an answer that sends the client back to it is
+        # not followed.
+        app_id = self.active_app_id()
+        if app_id is not None or not self._asks_shared_origin:
             self._logger.warning(
-                "%s stopped answering; re-discovery moved this client to %s",
-                before,
-                self.graphql.get_endpoint(),
+                "%d requests in a row got no answer from %s (%s); re-discovering an endpoint",
+                gone.failures,
+                gone.endpoint,
+                gone.last_error,
             )
+        self.rediscover_away_from(app_id, [gone.endpoint])
 
     def rediscover_endpoint(self, app_id: str | None) -> bool:
         """Ask the discovery origin where this app lives now; True when the client moved.
 
         Concurrent triggers (a failed assignment, requests that got no answer) share one
-        attempt. The request path triggers it itself (0.42.0): after
-        ``rediscover_after_failures`` requests in a row that no answer came to, a client
-        built with ``discovery_url`` (or ``rediscover``) asks, with the app of the app token
-        given to :meth:`set_app_token`. The answer may name the endpoint the client already
-        holds, and then nothing moves: the next ``rediscover_after_failures`` unanswered
-        requests ask again.
+        attempt. An answer that names the endpoint already held is no move. It shares the
+        addresses :meth:`rediscover_away_from` remembers, so it follows no answer that names
+        one of them.
         """
+        return (self._rediscover_from(app_id, (), False)).moved
+
+    def rediscover_away_from(
+        self, app_id: str | None, unreachable: Iterable[str] = ()
+    ) -> RediscoverResult:
+        """Ask where to go, having failed to reach ``unreachable``, and say what happened
+        (0.42.0; CrowdyCPP's ``rediscoverEndpoint(appId, unreachable)``). Call it when you
+        have your own evidence that the address in use does not answer. The request path
+        calls it by itself after ``rediscover_after_failures`` requests in a row got no
+        answer, with :meth:`active_app_id`.
+
+        ``unreachable`` are URLs or hosts (``https://ck-va-2.example.com/graphql``,
+        ``ck-va-2.example.com``) the caller could not reach. They are remembered with the
+        ones the request path could not reach: at most 8 addresses, each for 5 minutes
+        (:class:`~crowdypy.reach.UnreachableAddresses`). The address in use counts as one of
+        them for this call.
+
+        The shared origin's answer is followed unless it names a remembered address or the
+        one in use. Then the client falls back to the shared origin itself
+        (``discovery_url``) as its endpoint: that is the address that answered the question,
+        where an instance's own name may be gone. Requests then go through the shared origin
+        until something moves the client again (a ``WRONG_DATACENTER`` answer, a refresh's
+        answer, another re-discovery). The same-estate rule (:mod:`crowdypy.estate`) holds
+        for the fall back as for any move. A live realtime connection is left as it is.
+
+        The result says whether the client ``moved``, the ``endpoint`` now in use, whether
+        that is ``on_shared_origin``, and ``nowhere_else`` when the call asked and found no
+        other place to go. Never raises for a failed lookup; concurrent calls share one
+        attempt and its result.
+        """
+        return self._rediscover_from(app_id, unreachable, True)
+
+    def _rediscover_result(self, moved: bool, nowhere_else: bool) -> RediscoverResult:
+        endpoint = self.graphql.get_endpoint()
+        shared = address_key(self.discovery_url)
+        return RediscoverResult(
+            moved=moved,
+            endpoint=endpoint,
+            on_shared_origin=bool(shared) and shared == address_key(endpoint),
+            nowhere_else=nowhere_else,
+        )
+
+    def _rediscover_from(
+        self, app_id: str | None, unreachable: Iterable[str], current_counts: bool
+    ) -> RediscoverResult:
+        """Both forms. ``current_counts`` is :meth:`rediscover_away_from`'s rule that the
+        address in use is one the caller could not reach."""
+        if isinstance(unreachable, str):
+            unreachable = (unreachable,)
+        for url in unreachable:
+            self._unreachable.remember(url)
         if self._rediscover is None:
-            return False
+            return self._rediscover_result(False, True)
         rediscover = self._rediscover
 
-        def attempt() -> bool:
-            found = rediscover(app_id)
-            if found is None:
-                return False
-            http = graphql_endpoint(found.http_url)
-            ws = graphql_endpoint(found.ws_url)
-            if not self._within_estate(http, ws):
-                return False
-            moved = False
-            if http and http != self.graphql.get_endpoint():
-                self.graphql.set_endpoint(http)
-                moved = True
-            if ws and ws != self.ws_endpoint:
-                self.ws_endpoint = ws
-                moved = True
-            return moved
+        def attempt() -> RediscoverResult:
+            try:
+                found = rediscover(app_id)
+            except Exception:  # a callback of the caller's that raises moves nothing
+                self._logger.warning("re-discovery failed", exc_info=True)
+                found = None
+            # No answer, or one that names no API origin. A WebSocket-only answer moves
+            # nothing: HTTP staying behind would split one session over two instances.
+            http = graphql_endpoint(found.http_url) if found is not None else None
+            if found is None or not http:
+                return self._rediscover_result(False, True)
+            # The client's own question was answered BY the shared origin, so whatever was
+            # remembered of it, it answers now. A callback of the caller's (a fresh mint)
+            # proves nothing about it.
+            if self._asks_shared_origin:
+                self._unreachable.forget(self.discovery_url)
+
+            current = self.graphql.get_endpoint()
+            names_current = address_key(http) == address_key(current)
+            if not self._unreachable.contains(http) and not (
+                names_current and (current_counts or self._unreachable.contains(current))
+            ):
+                # The endpoint already held is no move: reporting one would let a caller
+                # believe it had recovered while it sat on the endpoint that just failed.
+                moved = self._move_requests(http, graphql_endpoint(found.ws_url))
+                return self._rediscover_result(moved, not moved)
+
+            # THE ANSWER NAMES AN ADDRESS THIS CLIENT COULD NOT REACH. The shared origin
+            # names what it believes is serving; following it would be a move from one
+            # address that does not answer to another, or no move at all. The shared origin
+            # itself has just answered this question, so it becomes the endpoint.
+            shared = graphql_endpoint(self.discovery_url)
+            if (
+                not shared
+                or address_key(shared) == address_key(current)
+                or self._unreachable.contains(shared)
+            ):
+                self._logger.warning(
+                    "re-discovery named %s, which this client could not reach, and there is "
+                    "nowhere else to go; staying on %s",
+                    http,
+                    current,
+                )
+                return self._rediscover_result(False, True)
+            moved = self._move_requests(shared, None)
+            self._logger.warning(
+                "re-discovery named %s, which this client could not reach; %s the shared origin %s",
+                http,
+                "using" if moved else "could not move to",
+                shared,
+            )
+            return self._rediscover_result(moved, not moved)
 
         return self._rediscover_flight.run(attempt)
+
+    def follow_refresh_answer(self, answer: AppTokenResponse | Mapping[str, Any]) -> bool:
+        """Point this client's requests at the address a refresh's answer names (0.42.0, for
+        Application API v2.95.1 and later); True when they moved. ``portal.refresh``,
+        :meth:`refresh_gameplay_token` and the realtime connection's own refresh call it
+        with every answer. Call it yourself with the answer of a refresh your own code made.
+
+        From v2.95.1 a refresh is answered with the address of the instance that answered it
+        while that instance stays in service. So the answer's ``application_api_url`` names
+        another address than the one in use in two cases: the instance is about to be
+        removed, or the call went through the shared origin. Following it takes the client
+        off an instance before that instance goes, with no failed request.
+
+        Nothing moves for an answer with no address, for the address already in use, for an
+        address this client could not reach in the last minutes
+        (:meth:`rediscover_away_from`), and for one outside this client's estate. The
+        WebSocket endpoint moves with the requests, for subscriptions opened afterwards. A
+        live realtime connection and an open subscription are left as they are: nothing is
+        reassigned and nothing is closed.
+        """
+        if isinstance(answer, AppTokenResponse):
+            http_url, ws_url = answer.application_api_url, answer.application_api_ws_url
+        else:
+            http_url, ws_url = answer.get("applicationApiUrl"), answer.get("applicationApiWsUrl")
+        target = graphql_endpoint(http_url if isinstance(http_url, str) else None)
+        if not target:
+            return False
+        current = self.graphql.get_endpoint()
+        if address_key(target) == address_key(current):
+            return False
+        if self._unreachable.contains(target):
+            self._logger.info(
+                "a refresh's answer named %s, which this client could not reach; staying on %s",
+                target,
+                current,
+            )
+            return False
+        moved = self._move_requests(
+            target, graphql_endpoint(ws_url if isinstance(ws_url, str) else None)
+        )
+        if moved:
+            self._logger.info("a refresh's answer moved this client's requests to %s", target)
+        return moved
 
     # ------------------------------------------------------------------ lifecycle
 

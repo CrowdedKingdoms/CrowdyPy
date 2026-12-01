@@ -39,7 +39,7 @@ def got_no_answer(error: BaseException) -> bool:
     (``portal.refresh``): from Application API v2.95.0 a refresh sent again with the token
     still held answers the same new token for a minute. Every other mutation is still sent
     once. The transport also counts by it the requests in a row that an endpoint did not
-    answer (``AsyncGraphQLClient.set_unanswered_handler``)."""
+    answer (``AsyncGraphQLClient.set_unreachable_handler``)."""
     if isinstance(error, (CrowdyNetworkError, CrowdyTimeoutError)):
         return True
     return (

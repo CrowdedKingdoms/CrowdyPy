@@ -21,12 +21,19 @@ from crowdypy.graphql import graphql_endpoint
 
 __all__ = [
     "BOOTSTRAP_QUERY",
+    "REDISCOVER_PROBE_TIMEOUT_S",
     "Endpoint",
     "MintCapablePortal",
     "RediscoverFn",
     "create_bootstrap_rediscover",
     "create_mint_rediscover",
 ]
+
+#: The longest the re-discovery question waits for the shared origin, in seconds. It is
+#: asked on the path of a request that has just failed, which has already waited its own
+#: timeout; the question is one small query, and the shared origin either answers it quickly
+#: or is in no state to say where to go. CrowdyCPP's probe waits the same.
+REDISCOVER_PROBE_TIMEOUT_S = 10.0
 
 BOOTSTRAP_QUERY = (
     "query CrowdyPyRediscover($appId: BigInt!) {\n"
@@ -90,22 +97,34 @@ def create_bootstrap_rediscover(
     *,
     app_id: str | None = None,
     http_client: httpx.AsyncClient | None = None,
-    timeout: float = 10.0,
+    timeout: float = REDISCOVER_PROBE_TIMEOUT_S,
     logger: logging.Logger | None = None,
 ) -> RediscoverFn:
     """Re-discover by asking the discovery origin's ``gameClientBootstrap``.
 
     ``discovery_url`` must be the load balancer (``mint_app_token``'s ``discovery_url``),
-    never the instance it exists to replace.
+    never the instance it exists to replace. The question carries no balancer cookie, so
+    the shared origin answers from any instance.
     """
     log = logger or logging.getLogger("crowdypy")
     endpoint = graphql_endpoint(discovery_url) or discovery_url
     pinned_app_id = app_id
+    warned_no_app_id = False
 
     async def rediscover(app_id: str | None) -> Endpoint | None:
+        nonlocal warned_no_app_id
         target = pinned_app_id or app_id
         if not target:
-            log.warning("Cannot re-discover: no app id. Pass one to create_bootstrap_rediscover.")
+            # The shared origin is asked where an app is served, and this client cannot say
+            # which. Said once: an identity client plays no app, and since 0.42.0 its
+            # failing requests would otherwise say this every third time.
+            if not warned_no_app_id:
+                warned_no_app_id = True
+                log.warning(
+                    "Cannot re-discover: this client knows no app id. Build it with app_id, "
+                    "give it its app token with set_app_token, or pass app_id to "
+                    "create_bootstrap_rediscover."
+                )
             return None
         headers = {"Content-Type": "application/json"}
         token = get_token()

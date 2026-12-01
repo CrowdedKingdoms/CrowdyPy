@@ -251,6 +251,10 @@ _LAZY: dict[str, str] = {
     "FleetSessionListing": "crowdypy.domains.fleet_sessions",
     "VOXEL_UPDATES_DELETE_MAX_CALLS": "crowdypy.domains.voxels",
     "VoxelUpdatesDeletion": "crowdypy.domains.voxels",
+    # the addresses a client could not reach, and what a re-discovery did
+    "RediscoverResult": "crowdypy.reach",
+    "UnreachableAddresses": "crowdypy.reach",
+    "UnreachableEndpoint": "crowdypy.reach",
 }
 _SUBMODULES = {
     "codecs",
@@ -835,6 +839,15 @@ if TYPE_CHECKING:
     )
     from crowdypy.pkce import (
         generate_state as generate_state,
+    )
+    from crowdypy.reach import (
+        RediscoverResult as RediscoverResult,
+    )
+    from crowdypy.reach import (
+        UnreachableAddresses as UnreachableAddresses,
+    )
+    from crowdypy.reach import (
+        UnreachableEndpoint as UnreachableEndpoint,
     )
     from crowdypy.rediscover import (
         Endpoint as Endpoint,

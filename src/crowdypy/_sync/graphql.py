@@ -13,6 +13,7 @@ blocking code.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Mapping
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
@@ -36,18 +37,23 @@ from crowdypy.errors import (
     CrowdyUserCodeFaultError,
 )
 from crowdypy.lb_cookie import LbCookieStore
+from crowdypy.reach import UnreachableEndpoint
 from crowdypy.session import SessionStore
 
 __all__ = [
+    "DEFAULT_TIMEOUT_S",
     "GraphQLClient",
-    "UnansweredHandler",
+    "UnreachableHandler",
     "WrongDatacenterHandler",
     "graphql_endpoint",
 ]
 
 WrongDatacenterHandler = Callable[[DatacenterMove], bool]
-#: Called when requests in a row got no answer from the endpoint (``set_unanswered_handler``).
-UnansweredHandler = Callable[[], None]
+#: Called when requests in a row got no answer from the endpoint
+#: (``set_unreachable_handler``), with the endpoint, the count and the last failure.
+UnreachableHandler = Callable[[UnreachableEndpoint], None]
+#: How long a request waits for its answer when the client was given no ``timeout``, in seconds.
+DEFAULT_TIMEOUT_S = 60.0
 
 _USER_AGENT = f"crowdypy/{__version__}"
 _JSON_DECODER = msgspec.json.Decoder()
@@ -67,6 +73,11 @@ def _no_cookie_jar() -> CookieJar:
     # this SDK carries is the LB pin, sent explicitly so the realtime socket can send
     # the identical value.
     return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+
+
+def _one_line(error: BaseException) -> str:
+    """An error's message on one line, at most 200 characters, for a log or a report."""
+    return " ".join(str(error).split())[:200]
 
 
 def _raise_for_errors(errors: list[Mapping[str, Any]]) -> None:
@@ -92,7 +103,7 @@ class GraphQLClient:
         session: SessionStore,
         *,
         endpoint: str | None = None,
-        timeout: float = 60.0,
+        timeout: float | None = None,
         logger: logging.Logger | None = None,
         lb_cookie_store: LbCookieStore | None = None,
         http_client: httpx.Client | None = None,
@@ -102,18 +113,22 @@ class GraphQLClient:
         # localhost: an unconfigured client should reach the real API, not "connection
         # refused" against its own machine.
         self._endpoint = endpoint or f"{CROWDY_DEFAULT_HTTP_ORIGIN}/graphql"
-        self._timeout = timeout
+        self._timeout = DEFAULT_TIMEOUT_S if timeout is None else timeout
+        self._timeout_is_default = timeout is None
         self._session = session
         self._logger = logger or logging.getLogger("crowdypy")
         self._lb_cookie_store = lb_cookie_store
         self._owns_http = http_client is None
         self._http = http_client or httpx.Client(cookies=_no_cookie_jar())
         self._on_wrong_datacenter = on_wrong_datacenter
-        self._on_unanswered: UnansweredHandler | None = None
-        self._unanswered_limit = 0
-        #: Requests in a row that no answer came to (reset by any answer, a refusal included).
-        self._unanswered = 0
-        self._asking = False
+        # The unreachable count and its handler, under one lock with the flag that says the
+        # handler is running. The handler itself runs outside it.
+        self._reach_lock = threading.Lock()
+        self._on_unreachable: UnreachableHandler | None = None
+        self._unreachable_after = 0
+        #: Requests in a row that got no answer from the endpoint in use.
+        self._unreachable_count = 0
+        self._unreachable_handler_running = False
 
     @property
     def endpoint(self) -> str:
@@ -123,30 +138,67 @@ class GraphQLClient:
         return self._endpoint
 
     def set_endpoint(self, endpoint: str) -> None:
-        """Point later requests at another instance (direct connect re-discovery)."""
-        self._endpoint = endpoint
+        """Point later requests at another instance (direct connect re-discovery). Requests
+        already out keep the endpoint they were sent to."""
+        with self._reach_lock:
+            if endpoint != self._endpoint:
+                # What the endpoint it left did not answer says nothing about this one.
+                self._unreachable_count = 0
+            self._endpoint = endpoint
+
+    @property
+    def timeout(self) -> float:
+        """How long a request waits for its answer, in seconds."""
+        return self._timeout
+
+    @property
+    def timeout_is_default(self) -> bool:
+        """Whether the client was given no ``timeout`` of its own (:data:`DEFAULT_TIMEOUT_S`
+        applies). A call with a shorter wait of its own, such as ``portal.refresh``, uses it
+        only then: a ``timeout`` the caller set is kept for every request."""
+        return self._timeout_is_default
 
     def set_wrong_datacenter_handler(self, handler: WrongDatacenterHandler | None) -> None:
         self._on_wrong_datacenter = handler
 
-    def set_unanswered_handler(self, handler: UnansweredHandler | None, after: int = 3) -> None:
-        """Call ``handler`` once ``after`` requests in a row got no answer from the endpoint
-        (a network failure, a timeout, or a gateway's 502, 503 or 504 with no GraphQL
-        errors), and again after every ``after`` more. Under direct connect the endpoint
-        names one API instance, and a client that only makes requests has no socket to tell
-        it that the instance went away. The client's handler asks the discovery origin where
-        to go. Any answer, a refusal included, starts the count again. The request that
-        reached the count still raises its own error: it is not sent again."""
-        self._on_unanswered = handler
-        self._unanswered_limit = max(1, after)
-        self._unanswered = 0
+    def set_unreachable_handler(
+        self, handler: UnreachableHandler | None, after_failures: int = 3
+    ) -> None:
+        """Call ``handler`` once ``after_failures`` requests in a row got no answer from the
+        endpoint in use (a network failure, a timeout, or a gateway's 502, 503 or 504 with no
+        GraphQL errors), with an :class:`~crowdypy.reach.UnreachableEndpoint`. No handler, or
+        an ``after_failures`` of 0, counts nothing.
+
+        Under direct connect the endpoint names one API instance, and a client that only
+        makes requests has no socket to tell it that the instance went away. The client's
+        handler asks the discovery origin where to go, naming the endpoint that did not
+        answer. Any answer, a refusal included, starts the count again; so does
+        :meth:`set_endpoint`. The outcome of a request sent to an endpoint the client has
+        since left counts for nothing. While the handler runs no failure is counted, so
+        requests that fail together report once. The request that reached the count still
+        raises its own error: it is not sent again. A handler that raises is contained.
+        CrowdyCPP's ``setUnreachableHandler``."""
+        with self._reach_lock:
+            # The count is kept: what the endpoint did not answer before still counts.
+            self._on_unreachable = handler
+            self._unreachable_after = max(0, after_failures)
 
     def request(
-        self, operation: Operation, variables: Mapping[str, Any] | None = None
+        self,
+        operation: Operation,
+        variables: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+        endpoint: str | None = None,
     ) -> dict[str, Any]:
-        """Send one generated (or inline) operation and return its ``data``."""
+        """Send one generated (or inline) operation and return its ``data``. ``timeout`` and
+        ``endpoint`` are :meth:`query`'s."""
         result: dict[str, Any] = self.query(
-            operation.document, variables, operation_name=operation.name
+            operation.document,
+            variables,
+            operation_name=operation.name,
+            timeout=timeout,
+            endpoint=endpoint,
         )
         return result
 
@@ -156,10 +208,18 @@ class GraphQLClient:
         variables: Mapping[str, Any] | None = None,
         *,
         operation_name: str | None = None,
+        timeout: float | None = None,
+        endpoint: str | None = None,
     ) -> Any:
-        """Send a raw GraphQL document. Prefer :meth:`request` with an :class:`Operation`."""
+        """Send a raw GraphQL document. Prefer :meth:`request` with an :class:`Operation`.
+
+        ``timeout`` (seconds) is this request's own wait in place of the client's.
+        ``endpoint`` sends this request to that GraphQL endpoint in place of the one in use,
+        which is how a call that is sent again reaches the address its first try went to; a
+        ``WRONG_DATACENTER`` retry still goes where the client moved."""
+        sent_to = endpoint or self._endpoint
         try:
-            return self._attempt(document, variables, operation_name)
+            return self._attempt(document, variables, operation_name, sent_to, timeout)
         except CrowdyGraphQLError as error:
             move = move_from_errors(error.graphql_errors)
             if move is None or self._on_wrong_datacenter is None:
@@ -177,54 +237,85 @@ class GraphQLClient:
                     exc_info=True,
                 )
                 raise error from None
-            if not moved:
+            # Another request's redirect may have moved the client while this one was out.
+            # The client then sits somewhere other than where this request was sent, so the
+            # retry reaches the new datacenter; with the endpoint unchanged the refusal stands.
+            if not moved and self._endpoint == sent_to:
                 raise
             self._logger.info(
                 "moved to %s at %s and retrying",
                 move.app_datacenter or "the app's datacenter",
                 move.application_api_url,
             )
-            return self._attempt(document, variables, operation_name)
+            return self._attempt(document, variables, operation_name, self._endpoint, timeout)
 
     def prime_lb_cookie(self) -> None:
         """Ask the load balancer for its pin before opening a realtime socket."""
         if self._lb_cookie_store is None or self._lb_cookie_store.get_value():
             return
-        self._attempt("{ __typename }", None, None)
+        self._attempt("{ __typename }", None, None, self._endpoint, None)
 
     def _attempt(
-        self, document: str, variables: Mapping[str, Any] | None, operation_name: str | None
+        self,
+        document: str,
+        variables: Mapping[str, Any] | None,
+        operation_name: str | None,
+        sent_to: str,
+        timeout: float | None,
     ) -> Any:
         try:
-            result = self._send(document, variables, operation_name)
+            result = self._send(document, variables, operation_name, sent_to, timeout)
         except CrowdyError as error:
-            if not got_no_answer(error):
-                self._unanswered = 0  # a refusal is an answer: the endpoint is there
-                raise
-            self._count_unanswered()
+            if got_no_answer(error):
+                self._note_no_answer(sent_to, error)
+            else:
+                self._note_answer(sent_to)  # a refusal is an answer: the endpoint is there
             raise
-        self._unanswered = 0
+        self._note_answer(sent_to)
         return result
 
-    def _count_unanswered(self) -> None:
-        self._unanswered += 1
-        handler = self._on_unanswered
-        # One handler at a time: a handler that asks through this transport, and fails,
-        # must not start itself again.
-        if handler is None or self._asking or self._unanswered < self._unanswered_limit:
-            return
-        self._unanswered = 0
-        self._asking = True
+    def _note_answer(self, sent_to: str) -> None:
+        with self._reach_lock:
+            if sent_to == self._endpoint:
+                self._unreachable_count = 0
+
+    def _note_no_answer(self, sent_to: str, error: CrowdyError) -> None:
+        with self._reach_lock:
+            handler = self._on_unreachable
+            # A request out across a move reports on the endpoint the client left. And while
+            # the handler decides where to go, more failures against the same endpoint are
+            # the same news: counting them would call it again the moment it returned (and a
+            # handler that asks through this transport, and fails, would start itself).
+            if (
+                sent_to != self._endpoint
+                or handler is None
+                or self._unreachable_after <= 0
+                or self._unreachable_handler_running
+            ):
+                return
+            self._unreachable_count += 1
+            if self._unreachable_count < self._unreachable_after:
+                return
+            gone = UnreachableEndpoint(sent_to, self._unreachable_count, _one_line(error))
+            self._unreachable_count = 0
+            self._unreachable_handler_running = True
         try:
-            handler()
+            handler(gone)
         except Exception:  # the request's own error is what the caller is owed
-            self._logger.warning("the unanswered-requests handler failed", exc_info=True)
+            self._logger.warning("the unreachable-endpoint handler failed", exc_info=True)
         finally:
-            self._asking = False
+            with self._reach_lock:
+                self._unreachable_handler_running = False
 
     def _send(
-        self, document: str, variables: Mapping[str, Any] | None, operation_name: str | None
+        self,
+        document: str,
+        variables: Mapping[str, Any] | None,
+        operation_name: str | None,
+        sent_to: str,
+        timeout: float | None,
     ) -> Any:
+        wait = self._timeout if timeout is None else timeout
         headers = {"Content-Type": "application/json", "User-Agent": _USER_AGENT}
         token = self._session.get_token()
         if token:
@@ -237,13 +328,13 @@ class GraphQLClient:
             body["operationName"] = operation_name
         try:
             response = self._http.post(
-                self._endpoint,
+                sent_to,
                 content=_JSON_ENCODER.encode(body),
                 headers=headers,
-                timeout=self._timeout,
+                timeout=wait,
             )
         except httpx.TimeoutException as exc:
-            raise CrowdyTimeoutError(self._timeout * 1000) from exc
+            raise CrowdyTimeoutError(wait * 1000) from exc
         except httpx.HTTPError as exc:
             raise CrowdyNetworkError(exc) from exc
         if self._lb_cookie_store is not None:
