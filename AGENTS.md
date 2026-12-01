@@ -279,11 +279,13 @@ of its `AGENTS.md` are the list of what changed; read them before a change here.
   under another org token). Nobody has made a player without access live: the report is
   proven against the fake server.
 
-## Application API v2.95.0 (0.42.0)
+## Application API v2.95.0 and v2.95.1 (0.42.0)
 
 0.42.0 syncs CrowdyJS 18.42.0 for Application API v2.95.0: an organization's open fleet
 sessions listed and ended by an admin, an app's recorded voxel edits counted and removed, and
-a refresh that is safe to send again. CrowdyCPP's own CrowdyJS pin must equal CrowdyPy's
+a refresh that is safe to send again. It also carries the request path's resilience that
+CrowdyCPP 0.96.0 has (cks-minecraft-mod MC-31, MC-42, MC-44), and follows the address a
+refresh answers (v2.95.1). CrowdyCPP's own CrowdyJS pin must equal CrowdyPy's
 (`vendor_crowdycpp.py --check`), so a release that moves the CrowdyJS pin vendors the CrowdyCPP
 release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
 
@@ -308,33 +310,92 @@ release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
   CrowdyJS's `gotNoAnswer` (a network failure, a timeout, or a 502, 503 or 504 with no GraphQL
   errors); change the two together. `portal.refresh` sends the refresh again up to twice
   (`APP_TOKEN_REFRESH_RESEND_WAITS_MS`), never after a refusal and never once the session's
-  token changed during the wait. Before v2.95.0 the old token ended when the new one was
-  made, which is why nothing was sent again until 0.42.0. A native connection's refresh goes
-  through it too (`_GameSessionProvider.refresh_token`), and `_ProviderServer` waits 30
-  seconds for the provider's answer, so the resend waits stay far below that.
+  token changed during the wait. Every send goes to the endpoint the first one went to
+  (`request(..., endpoint=)`), whatever moved the client meanwhile. Before v2.95.0 the old
+  token ended when the new one was made, which is why nothing was sent again until 0.42.0.
   `domains/portal.py` is a CODEOWNERS path: a change there runs the security review.
-- **The request path re-discovers.** `AsyncGraphQLClient.set_unanswered_handler(handler,
-  after)` counts the requests in a row that `got_no_answer`, and a client with a `rediscover`
-  sets `_rediscover_after_unanswered`. Before 0.42.0 nothing read
-  `rediscover_after_failures`: only a failed assignment asked, so a client with no realtime
-  connection never moved. The request that reaches the count is not sent again. The handler
-  is never entered twice (`_asking`): a `rediscover` that asks through the same transport and
-  fails would otherwise wait on its own single flight. **Re-discovery does not exclude the
-  endpoint that failed.** `create_bootstrap_rediscover` sends no balancer cookie, so the
-  shared origin answers from any instance; an answer that names the endpoint held moves
-  nothing, and the next count asks again.
-- **A busy assignment asks once.** `_GameSessionProvider.assign_server` raises a
-  `PLATFORM_BUSY` refusal without asking the discovery origin: the instance answered, and it
-  named a wait. Nothing in the SDK connects again by itself. `connect()` raises with
-  `failure`, and the caller waits `retry_wait_ms(failure.retry_after_ms)`.
-- **HTTP connections are kept.** Each SDK client holds one `httpx` client
+- **A refresh waits 10 seconds (`APP_TOKEN_REFRESH_TIMEOUT_S`), other requests 60.** The old
+  token has one minute left after a refresh, and a send that waited the client's 60 seconds
+  used it up before the resend. At 10 seconds the three sends and their waits end in 32.5
+  seconds. The number is also bound by the realtime connection: `_ProviderServer` and the
+  native `ProviderBridge` wait 30 seconds for the provider's answer, and two sends with the
+  wait between them take 20.5 at most. Raise it only with those in view. A `timeout` the
+  caller gave the client is kept for the refresh (`AsyncGraphQLClient.timeout_is_default`
+  says which it is: the client's `timeout` is `None` when left out).
+- **A refresh's answer is followed (`client.follow_refresh_answer`, for v2.95.1).** From
+  v2.95.1 a refresh is answered with the instance that answered it while that instance stays
+  in service, so `applicationApiUrl` differs from the endpoint in use only when the instance
+  is leaving or the call went through the shared origin. `PortalAPI` calls its `on_refresh`
+  with every answer, after the new token is held, and the client's moves requests and
+  `ws_endpoint` (`_move_requests`). That one hook covers `portal.refresh`,
+  `refresh_gameplay_token` and the connection's own refresh (`_GameSessionProvider`), on the
+  loop or on the provider thread. It never touches the realtime connection: no
+  `request_reassignment`, no close. Not followed: no address, the address in use
+  (`address_key`, so a trailing slash or `:443` is the same address), an address in the
+  unreachable memory, an address outside the estate. Against an older API the answer names
+  another instance most of the time and following it is harmless, so there is no version
+  check. The refresh documents select `applicationApiUrl` and `applicationApiWsUrl`
+  (`_APP_TOKEN_FIELDS`).
+- **The request path re-discovers (MC-42), as CrowdyCPP 0.96.0 does.**
+  `AsyncGraphQLClient.set_unreachable_handler(handler, after_failures)` counts the requests in
+  a row that `got_no_answer`, and a client with a `rediscover` sets
+  `_rediscover_after_unreachable`. Before 0.42.0 nothing read `rediscover_after_failures`:
+  only a failed assignment asked. The request that reaches the count is not sent again. A
+  request sent to an endpoint the client has since left counts for nothing, `set_endpoint`
+  starts the count again, and while the handler runs no failure is counted (a `rediscover`
+  that asks through the same transport and fails would otherwise wait on its own single
+  flight). The count is under a `threading.Lock` because the blocking client is the same
+  code and the free-threaded build runs it.
+- **One difference from CrowdyCPP is on purpose: a gateway's 502, 503 or 504 with no GraphQL
+  errors counts as no answer here** (`got_no_answer`, as CrowdyJS's `gotNoAnswer`), for the
+  resend, for the request path's count and for a failed assignment. CrowdyCPP counts only a
+  network failure and a timeout. Keep it: the shared origin is a gateway, and its 502 for an
+  instance that went away is the same news as a refused connection.
+- **The addresses a client could not reach (`crowdypy/reach.py`).** `UnreachableAddresses`
+  (8 addresses, 5 minutes each), `address_key`, `UnreachableEndpoint` and `RediscoverResult`
+  are CrowdyCPP's `rediscover.hpp` and `RediscoverResult`, rule for rule. The module is
+  outside `scripts/unasync.py`'s sources, so both clients share one class of each: put
+  nothing that waits in it. `client._rediscover_from` is CrowdyCPP's `rediscoverFrom`: an
+  answer naming a remembered address (or, for `rediscover_away_from` and the request path,
+  the address in use) sends the client to the shared origin itself, and the result says
+  `on_shared_origin`; with no way out it says `nowhere_else`. `rediscover_endpoint(app_id)`
+  keeps its contract (the address in use is no move and does not count as unreachable).
+  The client's own question to `discovery_url` forgets what was remembered of the shared
+  origin, because it has just answered; a `rediscover` of the caller's does not. The
+  question goes through the `http_client` the client was given, and waits
+  `REDISCOVER_PROBE_TIMEOUT_S` (10 seconds) or the client's timeout when that is shorter.
+- **A move takes `ws_endpoint` with the requests, and only with them.** An answer with no API
+  address moves nothing, and a move with no WebSocket address derives it from the HTTP one
+  when the client has a `ws_endpoint`. Before 0.42.0 a WebSocket address alone moved
+  `ws_endpoint`, and an HTTP-only move left it on the instance the client had left.
+- **A client that only makes requests names its app.** `active_app_id()` is the app token's
+  app (`set_app_token`, or held since a refresh) or the `app_id` the client was built with
+  (CrowdyCPP's `ClientConfig::appId`). `create_bootstrap_rediscover` warns once when it has
+  none: an identity client plays no app, and its failing requests would say so every third
+  time.
+- **An answered refusal is never a reason to re-discover (MC-31).**
+  `_GameSessionProvider.assign_server` raises whatever the API answered (`PLATFORM_BUSY`, any
+  other code, an HTTP status, an answer naming no server) and re-discovers only when
+  `got_no_answer`. Nothing in the SDK connects again by itself: `connect()` raises with
+  `failure`, and the caller waits `retry_wait_ms(failure.retry_after_ms)`. When the
+  assignment was the request that ended the request path's count, the client has moved
+  already and the retry goes there with no second question.
+- **`refresh_gameplay_token` resumes the connection when the refresh fails.** It still closes
+  a live connection before the refresh and opens it under the new token: nothing then leaves
+  signed with the old key once the bearer has changed, and the connection's own provider
+  cannot start a second refresh across this one. When the refresh raises, it opens the
+  connection again under the token it had and raises the refresh's error. Until 0.42.0 the
+  connection stayed closed.
+- **HTTP connections are kept (MC-44).** Each SDK client holds one `httpx` client
   (`AsyncGraphQLClient._http`), which keeps connections between calls, closes one a request
-  failed on, and closes an idle one after 5 seconds. `create_bootstrap_rediscover` opens a
-  client for each ask unless it is given `http_client`.
+  failed on, and closes an idle one after 5 seconds. Nothing to change here.
 - **Tests.** `tests/unit/test_no_answer.py` (the rule, the resend, the count),
-  `domains/test_fleet_sessions.py` and `domains/test_world_domains.py` (their v2.95.0
-  sections), and `test_udp_api.py` (a busy assignment). Nothing of 0.42.0 has run live:
-  `fleet_sessions.list`, an admin's `close` and the voxel calls have no live suite yet.
+  `tests/unit/test_rediscovery.py` (the remembered addresses, `rediscover_away_from`, the
+  refresh's address, the refresh's timeout), `domains/test_fleet_sessions.py` and
+  `domains/test_world_domains.py` (their v2.95.0 sections), and `test_udp_api.py` (a refused
+  assignment, a failed refresh, a refresh that keeps the connection). Nothing of 0.42.0 has
+  run live: `fleet_sessions.list`, an admin's `close`, the voxel calls and a refresh that
+  names another address have no live suite yet.
 
 ## Releasing
 

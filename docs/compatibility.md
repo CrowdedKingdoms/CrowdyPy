@@ -38,7 +38,10 @@ requirement names one exactly, the same way a caret never matches an npm prerele
   do `fleet_sessions.list`, `voxels.count`, `voxels.delete`, and `voxels.delete_until_complete`. An older
   Application API answers these with a GraphQL validation error. An organization admin's `fleet_sessions.close`
   and a refresh sent again after a lost answer (`portal.refresh`) rely on v2.95.0 too: an older API refuses
-  both. Every other call needs what 0.41.0 needs.
+  both. The client's requests follow the address a refresh's answer names, which is meant for Application API
+  v2.95.1 and later: from then a refresh is answered with the instance that answered it while that instance
+  stays in service. An older API names another instance most of the time, and following it is harmless. Every
+  other call needs what 0.41.0 needs.
 - 0.41.0 selects `userId` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
   `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API
   v2.90.0; so do `managed_players.delete_many` and an `ip6` in a fleet refresh's `currentServer`.
