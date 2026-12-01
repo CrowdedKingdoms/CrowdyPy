@@ -3,6 +3,84 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.42.0
+
+Syncs CrowdyJS 18.42.0's schema and operations. It follows Application API v2.95.0.
+
+**One change needs a server release:** `managed_players.settings` now selects `fleetSessionsOpen`, so it needs
+Application API v2.95.0. An older API refuses it with a GraphQL validation error. The new calls
+(`fleet_sessions.list`, `voxels.count`, `voxels.delete`, and `voxels.delete_until_complete`) need v2.95.0 too, and
+so do an organization admin's `fleet_sessions.close` and a refresh sent again after a lost answer. Everything else
+needs what 0.41.0 needs.
+
+**Three things behave differently with no change to your code:**
+
+- **A refresh whose answer is lost is sent again.** From Application API v2.95.0, the old app token stays valid
+  for one minute after a refresh, or until its own expiry if that is sooner, and a refresh sent again with it
+  answers the same new token. `portal.refresh()`, and `client.refresh_gameplay_token()` and a connection's own
+  refresh, which call it, now send a refresh again when no answer came: a network failure, a timeout, or a
+  gateway's 502, 503, or 504. They send it up to twice more, 0.5 and 2 seconds apart
+  (`crowdypy.domains.portal.APP_TOKEN_REFRESH_RESEND_WAITS_MS`), with the token the client still holds, and then
+  raise the last failure. A refusal is raised at once, as before. A refresh that fails this way takes longer to
+  fail, by the resends and their waits. Your own retry is safe now: after a failed refresh the client still holds
+  the old token, and calling `refresh()` again within the minute answers the same new token. A game server that
+  refreshes its players' tokens with its own HTTP client can send a lost refresh again in the same way. Signing
+  out with either token ends both. An Application API before v2.95.0 ends the old token at once, so there a
+  resend after a lost answer is refused, and the refusal is what `refresh()` raises.
+- **A client that only makes requests finds its app again.** A client built with `discovery_url` or `rediscover`
+  counts the requests in a row that got no answer. After `rediscover_after_failures` of them (3), it asks the
+  discovery origin where the app lives and moves there. Until 0.42.0 only a failed realtime server assignment
+  asked, so a client with no realtime connection stayed on an instance that had stopped answering. The request
+  that reached the count still raises its error and is not sent again. Any answer starts the count again, and a
+  refusal is an answer. The client asks for the app of the token given to `client.set_app_token(minted)`.
+- **A busy realtime server assignment asks nothing more.** When `serverWithLeastClients` is refused
+  `PLATFORM_BUSY`, `client.udp.connect()` fails with the refusal's code and its `retry_after_ms` in `failure`, as
+  in 0.41.0. Until 0.42.0, a client built with `discovery_url` then asked the discovery origin at once, and asked
+  for an assignment again at once if the answer named another instance. Now it asks neither. Wait
+  `retry_wait_ms(failure.retry_after_ms)` before you call `connect()` again, and call it from one place. Any other
+  failed assignment still asks the discovery origin once.
+
+What is new:
+
+- **`client.fleet_sessions.list(org_id, app_id=None)`** lists an organization's open fleet sessions
+  (`fleetSessions`), oldest first within an app. Each is a `FleetSessionListing`: `game_token_id`, `app_id`,
+  `org_token_id`, `max_players`, `opened_at`, `refreshed_at`, and `expires_at`. None has a token. A game server
+  that is killed leaves its session open until it expires. A session whose `refreshed_at` is older than your
+  servers' refresh interval belongs to a server that has gone: end it with `fleet_sessions.close`. An org token
+  with scope `fleet:session` lists its own organization's sessions, and so does an admin of the organization with
+  a session that holds `manage_players`. The README's
+  [A killed server leaves its session open](README.md#a-killed-server-leaves-its-session-open) has an example.
+- **An admin of the organization closes any of its fleet sessions.** `fleet_sessions.close` keeps its arguments
+  and its answer. With the org token that opened the session it ends that session, as before, and it answers
+  `False` for a session another org token opened. With an admin's session that holds `manage_players` it ends any
+  session of the organization in that app, whichever org token opened it. With a session as the bearer, `list`
+  and `close` also run where Python is in a browser page. With an org token they refuse to run there, as before.
+  Code that builds `FleetSessionsAPI` itself passes a second argument that reads the bearer
+  (`FleetSessionsAPI(graphql, client.get_token)`), or `list` and `close` run only on a server.
+- **`client.managed_players.settings(org_id)`** reports `fleetSessionsOpen`: the number of fleet sessions the
+  organization holds now, over all its apps, beside `maxFleetSessions`.
+- **`client.voxels.count(selection)`** counts an app's recorded voxel edits (`voxelUpdateCount`). It answers
+  `edits` (a decimal string) and `chunks` for every edit of the app, a box of chunks, a time window, or both. It
+  needs `manage_apps` on the app, with an app token of an account that holds it.
+- **`client.voxels.delete(input)`** removes recorded voxel edits (`deleteVoxelUpdates`), **and it is a dry run
+  unless the input says `dryRun` false.** The SDK sends `dryRun` exactly as you give it, and the Application API's
+  default is a dry run. A removal with neither a box nor a time window is refused unless it says `everything`
+  true. Removed edits cannot be brought back. One call removes for a bounded time and answers `complete` false
+  when matching edits are left: call again with the same input.
+- **`client.voxels.delete_until_complete(input, max_calls=40)`** repeats `delete` with the same input until the
+  answer is `complete` or `max_calls` calls were made (`VOXEL_UPDATES_DELETE_MAX_CALLS`). It returns a
+  `VoxelUpdatesDeletion`: `dry_run`, the summed `edits` (an `int`) and `chunks`, `calls`, and `complete`. It raises
+  `ValueError` before any request for a `max_calls` that is not a whole number of 1 or more.
+- **A read with `since` cannot report an edit that is gone.** A reader that keeps a region current with
+  `voxels.list_by_distance` and `since` reads the region again after a removal. Pass `since` the newest
+  `createdAt` you have read, less a few seconds. The README's
+  [Recorded voxel edits](README.md#recorded-voxel-edits-count-them-and-remove-them) has the rules.
+- **`AsyncGraphQLClient.set_unanswered_handler(handler, after=3)`** is what the client uses to count unanswered
+  requests. A transport you build yourself calls your handler the same way.
+
+New names on the package: `FleetSessionListing`, `VoxelUpdatesDeletion`, and `VOXEL_UPDATES_DELETE_MAX_CALLS`,
+and in `crowdypy.inputs` the generated `VoxelUpdateSelectionInput` and `DeleteVoxelUpdatesInput`.
+
 ## 0.41.0
 
 Vendors CrowdyCPP 0.95.0 and syncs CrowdyJS 18.41.0's schema and operations. It follows Application API v2.90.0,

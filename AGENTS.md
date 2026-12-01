@@ -164,9 +164,10 @@ byte for byte 0.94.0's.
   `scripts/unasync.py` generates the blocking one) and `exec.server_endpoint` /
   `exec.connect_as_server`. `exec_gateway.py` holds both connections by hand: `call_as`,
   `call_as_raw`, `open_as_server`, `is_server` and the `ExecCallAs` frame (`0x05`, held to the
-  shared `exec-client-frames.json`). `_server_only.py` is CrowdyJS's `src/server-only.ts`: the five
-  calls refuse before any request where Python is not a server (`sys.platform` `emscripten`,
-  `android`, `ios`). The SDK still wraps no `mintManagedPlayerToken`.
+  shared `exec-client-frames.json`). `_server_only.py` is CrowdyJS's `src/server-only.ts`: `open`,
+  `refresh` and the two exec calls refuse before any request where Python is not a server
+  (`sys.platform` `emscripten`, `android`, `ios`); `close` and `list` refuse there only with an
+  org token as the bearer (0.42.0, below). The SDK still wraps no `mintManagedPlayerToken`.
 - **The binding.** `native/fleet_binding.cpp` binds CrowdyCPP's `replication::FleetSession` under
   the performance rules below. `FleetConfig::reassign` stays unset, so the network thread asks
   Python for nothing and a move is read from `move_ordered`. A carry has no native callback: its
@@ -277,6 +278,63 @@ of its `AGENTS.md` are the list of what changed; read them before a change here.
   (`CROWDY_FLEET_HUB_NODE_TYPE`, `_KEY`, `_METHOD`, and `CROWDY_FLEET_HUB_ORG_TOKEN` for a hub
   under another org token). Nobody has made a player without access live: the report is
   proven against the fake server.
+
+## Application API v2.95.0 (0.42.0)
+
+0.42.0 syncs CrowdyJS 18.42.0 for Application API v2.95.0: an organization's open fleet
+sessions listed and ended by an admin, an app's recorded voxel edits counted and removed, and
+a refresh that is safe to send again. CrowdyCPP's own CrowdyJS pin must equal CrowdyPy's
+(`vendor_crowdycpp.py --check`), so a release that moves the CrowdyJS pin vendors the CrowdyCPP
+release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
+
+- **The floor.** `managed_players.settings` sends CrowdyJS's document, which now selects
+  `fleetSessionsOpen`, so that call needs v2.95.0. A field newly selected in a document raises
+  the floor of every method that sends it: record it in `docs/compatibility.md` ("Server
+  compatibility"), in `MIGRATION.md` ("One change needs a server release") and in the method's
+  docstring.
+- **`fleet_sessions.list` and `close` take two bearers.** An org token with `fleet:session`,
+  or an organization admin's session with `manage_players`, which a page may hold. So they
+  call `_server_only.assert_organization_server_for_org_token(what, bearer)` (CrowdyJS's
+  `assertOrganizationServerForOrgToken`): it refuses only when the bearer starts `cko_` and
+  Python is not a server, and with no bearer reader it refuses as for an org token. The
+  client builds `FleetSessionsAPI(graphql, session.get_token)`. A `FleetSessionListing` has no
+  token, and a test holds the document to that.
+- **Voxels.** `count`, `delete` and `delete_until_complete` are CrowdyJS's names. `delete`
+  sends the input as given: **never give `dryRun` a default in the SDK.** The API's default is
+  a dry run, a mapping without `dryRun` is one, and the generated `DeleteVoxelUpdatesInput`
+  has no default for `dry_run` (as `RollbackVoxelUpdatesInput`). `delete_until_complete` sums
+  `edits` as an `int` (CrowdyJS answers a decimal string) and stops at `max_calls`.
+- **One mutation is sent again: `refreshAppToken`.** `got_no_answer` in `_dropped_read.py` is
+  CrowdyJS's `gotNoAnswer` (a network failure, a timeout, or a 502, 503 or 504 with no GraphQL
+  errors); change the two together. `portal.refresh` sends the refresh again up to twice
+  (`APP_TOKEN_REFRESH_RESEND_WAITS_MS`), never after a refusal and never once the session's
+  token changed during the wait. Before v2.95.0 the old token ended when the new one was
+  made, which is why nothing was sent again until 0.42.0. A native connection's refresh goes
+  through it too (`_GameSessionProvider.refresh_token`), and `_ProviderServer` waits 30
+  seconds for the provider's answer, so the resend waits stay far below that.
+  `domains/portal.py` is a CODEOWNERS path: a change there runs the security review.
+- **The request path re-discovers.** `AsyncGraphQLClient.set_unanswered_handler(handler,
+  after)` counts the requests in a row that `got_no_answer`, and a client with a `rediscover`
+  sets `_rediscover_after_unanswered`. Before 0.42.0 nothing read
+  `rediscover_after_failures`: only a failed assignment asked, so a client with no realtime
+  connection never moved. The request that reaches the count is not sent again. The handler
+  is never entered twice (`_asking`): a `rediscover` that asks through the same transport and
+  fails would otherwise wait on its own single flight. **Re-discovery does not exclude the
+  endpoint that failed.** `create_bootstrap_rediscover` sends no balancer cookie, so the
+  shared origin answers from any instance; an answer that names the endpoint held moves
+  nothing, and the next count asks again.
+- **A busy assignment asks once.** `_GameSessionProvider.assign_server` raises a
+  `PLATFORM_BUSY` refusal without asking the discovery origin: the instance answered, and it
+  named a wait. Nothing in the SDK connects again by itself. `connect()` raises with
+  `failure`, and the caller waits `retry_wait_ms(failure.retry_after_ms)`.
+- **HTTP connections are kept.** Each SDK client holds one `httpx` client
+  (`AsyncGraphQLClient._http`), which keeps connections between calls, closes one a request
+  failed on, and closes an idle one after 5 seconds. `create_bootstrap_rediscover` opens a
+  client for each ask unless it is given `http_client`.
+- **Tests.** `tests/unit/test_no_answer.py` (the rule, the resend, the count),
+  `domains/test_fleet_sessions.py` and `domains/test_world_domains.py` (their v2.95.0
+  sections), and `test_udp_api.py` (a busy assignment). Nothing of 0.42.0 has run live:
+  `fleet_sessions.list`, an admin's `close` and the voxel calls have no live suite yet.
 
 ## Releasing
 
