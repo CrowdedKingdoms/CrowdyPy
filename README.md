@@ -299,8 +299,8 @@ refresh, the next request goes to the address the answer names.
   reassigned. `client.ws_endpoint` moves with the requests, for subscriptions opened
   afterwards.
 - **Nothing moves** for an answer with no address, for the address in use, for an address
-  the client could not reach in the last 5 minutes, and for an address outside the client's
-  estate.
+  the client could not reach in the last 5 minutes, and for an address the client may not
+  follow (below).
 - **A refresh your own code makes** is followed with `client.follow_refresh_answer(answer)`,
   which takes the answer as the API sent it and returns whether the client moved.
 - **Before v2.95.1** a refresh's answer names another instance most of the time, and the
@@ -343,6 +343,24 @@ if result.nowhere_else:
 | `endpoint` | The GraphQL endpoint in use when the call returned, moved or not |
 | `on_shared_origin` | `endpoint` is on the shared origin. True after a fall back to it, and for a client that was there all along |
 | `nowhere_else` | The client asked and had nowhere else to go: no re-discovery is configured, the shared origin gave no answer, the client knows no app, the answer named the address already held, or it named only addresses the client could not reach and the shared origin was no way out |
+
+### An address a server names is followed only where the token stays safe
+
+A `WRONG_DATACENTER` answer, a re-discovery's answer, the fall back to the shared origin,
+and a refresh's answer each name an address, and the client's token follows a move. So every
+one of them asks one rule, `crowdypy.may_follow(current, candidate)`, before it moves:
+
+- **The estate rule.** The address is on the site the client is on: the same host, or the
+  same last two DNS labels.
+- **The IP rule.** An IP address has no site. When either host is an IP address, the client
+  moves only to the same host.
+- **The scheme rule.** A client on `https` or `wss` moves only to `https` or `wss`. A client
+  on `http` moves to `http` too, which is how local development works.
+
+An address that fails the rule is not followed. The client logs it once, stays where it is,
+and its requests go on. `crowdypy.why_not_follow(current, candidate)` returns the reason as a
+phrase, or `None`. The hub gateway that `client.exec.connect` dials passes the same estate
+and IP rules.
 
 `client.rediscover_endpoint(app_id)` works as before and returns whether the client moved.
 An answer that names the address in use is no move for it. Both calls share the remembered

@@ -25,7 +25,7 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   follows the address a refresh's answer names: read "The client's requests follow the address a refresh's
   answer names" below.
 
-**Six things behave differently with no change to your code:**
+**Seven things behave differently with no change to your code:**
 
 - **A refresh whose answer is lost is sent again.** From Application API v2.95.0, the old app token stays valid
   for one minute after a refresh, or until its own expiry if that is sooner, and a refresh sent again with it
@@ -80,10 +80,31 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   refusal code, an HTTP status, or an answer that names no server. Wait `retry_wait_ms(failure.retry_after_ms)`
   before you call `connect()` again, and call it from one place. Only an assignment that got no answer
   re-discovers and asks once more. A `WRONG_DATACENTER` answer is still followed inside the request.
+- **An address a server names is followed only where the token stays safe.** A `WRONG_DATACENTER` answer, a
+  re-discovery's answer, the fall back to the shared origin, and a refresh's answer all move the client through
+  one rule, `may_follow(current, candidate)`. Two parts of it are new. A client on `https` or `wss` no longer
+  follows an `http` or `ws` address, where its token would travel in the clear; `http` to `http` is still
+  followed, for local development. And two different IP addresses are never one estate: until 0.42.0,
+  `1.2.3.4` and `5.6.3.4` passed as one, because their last two labels match. `is_same_estate` answers by the
+  same IP rule now, and so does the check on a hub gateway (`exec_gateway_refusal`), which already had it. An
+  address with userinfo, a backslash, a blank, or a control character in it is refused too. An address that
+  fails the rule is logged once and not followed, and the client stays where it is. If your local stack names
+  its instances by IP address, a move between two of them is now refused: name them by host name, or use one
+  address with different ports.
 
-One more fix: **a failed `client.refresh_gameplay_token()` leaves the realtime connection running.** The call
-closes a live connection for the refresh and opens it under the new token. When the refresh failed, the
-connection stayed closed. Now it is opened again under the token it had, and the refresh's error is raised.
+Four fixes:
+
+- **A failed `client.refresh_gameplay_token()` leaves the realtime connection running.** The call closes a live
+  connection for the refresh and opens it under the new token. When the refresh failed, the connection stayed
+  closed. Now it is opened again under the token it had, and the refresh's error is raised.
+- **A cancelled `client.refresh_gameplay_token()` reconnects nothing.** A cancellation (`asyncio.CancelledError`,
+  or `KeyboardInterrupt` in the blocking client) is obeyed at once: the realtime connection is left closed, and
+  `client.udp.connect()` opens it again under the token the client holds.
+- **`voxels.delete_until_complete` copies its input once**, before the first call. Every call sends the
+  selection as it was when you called the method, whatever your code does to the mapping, the input struct, or
+  the chunk objects inside while the calls are out.
+- **The re-discovery question follows no redirect.** It carries the client's token to the shared origin and
+  nowhere a redirect names, whatever the `http_client` you gave the client does for its other requests.
 
 What is new:
 
@@ -136,9 +157,14 @@ What is new:
 - **`AsyncGraphQLClient.request` and `query` take `timeout=` and `endpoint=`** for one request, and
   `timeout_is_default` says whether the client was built without a `timeout`. `PortalAPI` takes `on_refresh=`,
   called with every refresh's answer.
+- **`may_follow(current, candidate)` and `why_not_follow(current, candidate)`** (`crowdypy.estate`) are the rule
+  every move asks: the first returns whether a client on `current` may follow `candidate`, and the second
+  returns the reason it may not as a phrase, or `None`. CrowdyJS has the same rule as `mayFollow` and
+  `whyNotFollow`.
 
 New names on the package: `FleetSessionListing`, `VoxelUpdatesDeletion`, `VOXEL_UPDATES_DELETE_MAX_CALLS`,
-`RediscoverResult`, `UnreachableAddresses`, and `UnreachableEndpoint`, and in `crowdypy.inputs` the generated
+`RediscoverResult`, `UnreachableAddresses`, `UnreachableEndpoint`, `may_follow`, and `why_not_follow`, and in
+`crowdypy.inputs` the generated
 `VoxelUpdateSelectionInput` and `DeleteVoxelUpdatesInput`.
 
 ## 0.41.0

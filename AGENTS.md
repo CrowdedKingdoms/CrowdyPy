@@ -305,7 +305,10 @@ release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
   sends the input as given: **never give `dryRun` a default in the SDK.** The API's default is
   a dry run, a mapping without `dryRun` is one, and the generated `DeleteVoxelUpdatesInput`
   has no default for `dry_run` (as `RollbackVoxelUpdatesInput`). `delete_until_complete` sums
-  `edits` as an `int` (CrowdyJS answers a decimal string) and stops at `max_calls`.
+  `edits` as an `int` (CrowdyJS answers a decimal string) and stops at `max_calls`. It copies
+  its input once before the first call (`msgspec.to_builtins`, as CrowdyJS freezes a copy),
+  so a caller that changes its mapping, its struct or a chunk object while the calls are out
+  changes nothing that is sent.
 - **One mutation is sent again: `refreshAppToken`.** `got_no_answer` in `_dropped_read.py` is
   CrowdyJS's `gotNoAnswer` (a network failure, a timeout, or a 502, 503 or 504 with no GraphQL
   errors); change the two together. `portal.refresh` sends the refresh again up to twice
@@ -332,10 +335,35 @@ release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
   loop or on the provider thread. It never touches the realtime connection: no
   `request_reassignment`, no close. Not followed: no address, the address in use
   (`address_key`, so a trailing slash or `:443` is the same address), an address in the
-  unreachable memory, an address outside the estate. Against an older API the answer names
+  unreachable memory, an address the follow rule refuses. Against an older API the answer names
   another instance most of the time and following it is harmless, so there is no version
   check. The refresh documents select `applicationApiUrl` and `applicationApiWsUrl`
   (`_APP_TOKEN_FIELDS`).
+- **One rule for every address a server names: `crowdypy.estate.why_not_follow(current,
+  candidate)` (and `may_follow`), shared by the three SDKs** (CrowdyJS `src/estate.ts`:
+  `whyNotFollow`, `mayFollow`; CrowdyCPP is asked to match). Three parts: the estate (the
+  same host or the same last two labels), the IP rule (when either host is an IP literal,
+  only the same host), and the scheme (a client on `https` or `wss` is not moved to `http`
+  or `ws`; `http` to `http` stays, for local development). **Every move goes through
+  `client._move_requests`**, which asks it: `move_to_datacenter` (WRONG_DATACENTER), a
+  re-discovery's answer, the fall back to the shared origin, and `follow_refresh_answer`.
+  Anything new that follows a server-named address moves the client there and nowhere else.
+  A refusal is logged once for each address (`_refused_moves`, 32 at most), with what
+  precedes an `@` left out. `domains/exec.py`'s gateway check uses the same
+  `same_estate_hosts`, so there is one IP rule, where there were two (the security review of
+  2026-12-01: until then `1.2.3.4` and `5.6.3.4` were one estate for a move, and an `https`
+  client followed `http`). Two refusals are this SDK's own and only stricter: a candidate
+  with userinfo, and one with a backslash, a blank or a control character (a browser reads a
+  backslash as a path separator where Python reads userinfo, so the check and the HTTP
+  client could disagree about the host). One trailing dot is dropped from a host and a name
+  with an empty label is on no estate. `tests/unit/test_core.py` pins the look-alikes
+  (`evil-crowdedkingdoms.com`, `crowdedkingdoms.com.evil.tld`, a userinfo URL) refused: the
+  estate is the last two LABELS, so a name that only ends in the same characters is another
+  site.
+- **The re-discovery question follows no redirect** (`follow_redirects=False` on the request
+  in `create_bootstrap_rediscover`): it carries the bearer, and since 0.42.0 it goes through
+  the `http_client` the caller gave the client, which may follow redirects for its own
+  requests. A 3xx is then an answer that names no endpoint.
 - **The request path re-discovers (MC-42), as CrowdyCPP 0.96.0 does.**
   `AsyncGraphQLClient.set_unreachable_handler(handler, after_failures)` counts the requests in
   a row that `got_no_answer`, and a client with a `rediscover` sets
@@ -385,15 +413,21 @@ release made at that pin: CrowdyJS, then CrowdyCPP, then CrowdyPy.
   signed with the old key once the bearer has changed, and the connection's own provider
   cannot start a second refresh across this one. When the refresh raises, it opens the
   connection again under the token it had and raises the refresh's error. Until 0.42.0 the
-  connection stayed closed.
+  connection stayed closed. It catches `Exception`, on purpose: a cancelled refresh
+  (`asyncio.CancelledError`, or `KeyboardInterrupt` in the blocking client) is obeyed at once
+  and reconnects nothing, because a reconnect is an assignment over the network. The
+  connection is then left closed, and `client.udp.connect()` opens it under the token the
+  client holds.
 - **HTTP connections are kept (MC-44).** Each SDK client holds one `httpx` client
   (`AsyncGraphQLClient._http`), which keeps connections between calls, closes one a request
   failed on, and closes an idle one after 5 seconds. Nothing to change here.
 - **Tests.** `tests/unit/test_no_answer.py` (the rule, the resend, the count),
   `tests/unit/test_rediscovery.py` (the remembered addresses, `rediscover_away_from`, the
   refresh's address, the refresh's timeout), `domains/test_fleet_sessions.py` and
-  `domains/test_world_domains.py` (their v2.95.0 sections), and `test_udp_api.py` (a refused
-  assignment, a failed refresh, a refresh that keeps the connection). Nothing of 0.42.0 has
+  `domains/test_world_domains.py` (their v2.95.0 sections), `test_udp_api.py` (a refused
+  assignment, a failed and a cancelled refresh, a refresh that keeps the connection),
+  `test_core.py` (the follow rule) and `test_estate_moves.py` (the rule on every path, and
+  the question that follows no redirect). Nothing of 0.42.0 has
   run live: `fleet_sessions.list`, an admin's `close`, the voxel calls and a refresh that
   names another address have no live suite yet.
 
