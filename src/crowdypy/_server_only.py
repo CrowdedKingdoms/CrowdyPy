@@ -8,10 +8,18 @@ into a browser page. CrowdyJS makes the same check in ``src/server-only.ts``; no
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 
 from crowdypy.errors import CrowdyError
 
-__all__ = ["assert_organization_server", "organization_server_refusal"]
+__all__ = [
+    "assert_organization_server",
+    "assert_organization_server_for_org_token",
+    "organization_server_refusal",
+]
+
+#: How an organization's org token starts.
+_ORG_TOKEN_PREFIX = "cko_"
 
 #: Where Python runs on a player's device or inside a browser page, by ``sys.platform``.
 _PLAYER_PLATFORMS = {
@@ -46,3 +54,22 @@ def assert_organization_server(what: str) -> None:
         f"{what} takes your organization's org token, which never goes into a browser page or "
         f"a game client, and {why}. Call it from a server your organization runs."
     )
+
+
+def assert_organization_server_for_org_token(
+    what: str, bearer: Callable[[], str | None] | None
+) -> None:
+    """For a call that takes an organization's org token or an organization admin's session
+    (``fleet_sessions.list`` and ``fleet_sessions.close``): refuses, as
+    :func:`assert_organization_server` does, when the bearer is an org token and the runtime
+    is not a server's. An admin's session is what a page holds (Studio is one), so with any
+    other bearer, or none, the call is made and the Application API decides.
+
+    ``bearer`` reads the token the request will carry. Without it the bearer is unknown, and
+    the call is refused as an org token's would be. CrowdyJS's
+    ``assertOrganizationServerForOrgToken``."""
+    if bearer is not None:
+        token = bearer()
+        if not isinstance(token, str) or not token.startswith(_ORG_TOKEN_PREFIX):
+            return
+    assert_organization_server(what)

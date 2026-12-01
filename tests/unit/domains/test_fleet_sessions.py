@@ -22,9 +22,11 @@ from crowdypy.domains.exec import CrowdyExecError, ExecAPI, ExecEndpoint
 from crowdypy.domains.fleet_sessions import (
     FleetServer,
     FleetSessionAnswer,
+    FleetSessionListing,
     FleetSessionsAPI,
     fleet_current_server,
 )
+from crowdypy.domains.managed_players import ManagedPlayersAPI
 from crowdypy.errors import (
     FLEET_SESSION_LIMIT_CODE,
     NOT_FOUND_CODE,
@@ -232,6 +234,7 @@ def test_the_refusal_readers_and_codes_are_package_names() -> None:
         "platform_busy_of",
         "FleetSessionsAPI",
         "FleetSessionAnswer",
+        "FleetSessionListing",
         "FleetServer",
     ):
         assert name in crowdypy.__all__, name
@@ -246,7 +249,7 @@ async def test_the_client_exposes_the_three_calls_and_no_player_sign_in(api: Moc
     client = AsyncCrowdyClient(http_url="https://ck.example.test", http_client=http(api))
     assert isinstance(client.fleet_sessions, FleetSessionsAPI)
     assert client.admin.fleet_sessions is client.fleet_sessions
-    for name in ("open", "refresh", "close"):
+    for name in ("open", "refresh", "close", "list"):
         assert callable(getattr(client.fleet_sessions, name))
     # The org-token sign-in of a player is still not wrapped: an org token stays on the
     # organization's server.
@@ -502,3 +505,183 @@ async def test_refresh_sends_one_address_whatever_it_is_given(
     with pytest.raises(ValueError, match="no ip4 and no ip6"):
         await fleet.refresh({**named, "currentServer": {"clientPort": 9000}})
     assert len(api.sent) == sent
+
+
+# ---- Application API v2.95.0: the open sessions, and an admin ends any of them ----
+
+ADMIN_SESSION = "s" * 48
+LISTED: list[dict[str, Any]] = [
+    {
+        "gameTokenId": "9001",
+        "appId": "7",
+        "orgTokenId": "31",
+        "maxPlayers": 256,
+        "openedAt": "2026-11-30T08:00:00.000Z",
+        "refreshedAt": "2026-11-30T20:00:00.000Z",
+        "expiresAt": "2026-12-01T20:00:00.000Z",
+    },
+    {
+        "gameTokenId": "9007199254740993",
+        "appId": "8",
+        "orgTokenId": "32",
+        "maxPlayers": 64,
+        "openedAt": "2026-11-29T08:00:00.000Z",
+        "refreshedAt": "2026-11-29T08:00:00.000Z",
+        "expiresAt": "2026-11-30T08:00:00.000Z",
+    },
+]
+
+
+async def test_list_answers_the_organizations_open_sessions(
+    api: MockApi, graphql: AsyncGraphQLClient, session: AuthState
+) -> None:
+    session.set_token(ORG_TOKEN)
+    api.reply_with_root(LISTED)
+    listed = await FleetSessionsAPI(graphql, session.get_token).list(3)
+    assert api.last.operation_name == "FleetSessions"
+    assert "fleetSessions(orgId: $orgId, appId: $appId)" in api.last.query
+    assert api.last.variables == {"orgId": "3"}  # no app: every app of the organization
+    assert api.last.headers["authorization"] == f"Bearer {ORG_TOKEN}"
+    assert "origin" not in api.last.headers
+    assert listed == [
+        FleetSessionListing(
+            game_token_id="9001",
+            app_id="7",
+            org_token_id="31",
+            max_players=256,
+            opened_at="2026-11-30T08:00:00.000Z",
+            refreshed_at="2026-11-30T20:00:00.000Z",
+            expires_at="2026-12-01T20:00:00.000Z",
+        ),
+        FleetSessionListing(
+            game_token_id="9007199254740993",
+            app_id="8",
+            org_token_id="32",
+            max_players=64,
+            opened_at="2026-11-29T08:00:00.000Z",
+            refreshed_at="2026-11-29T08:00:00.000Z",
+            expires_at="2026-11-30T08:00:00.000Z",
+        ),
+    ]
+    # A listed session names itself as close takes it.
+    stale = listed[1]
+    api.reply_with_root(True)
+    fleet = FleetSessionsAPI(graphql, session.get_token)
+    assert await fleet.close({"appId": stale.app_id, "gameTokenId": stale.game_token_id})
+    assert api.last.variables == {"input": {"appId": "8", "gameTokenId": "9007199254740993"}}
+
+
+async def test_list_keeps_one_app_and_takes_ids_as_integers(
+    api: MockApi, graphql: AsyncGraphQLClient
+) -> None:
+    api.reply_with_root([])
+    fleet = FleetSessionsAPI(graphql)
+    assert await fleet.list("3", app_id=7) == []
+    assert api.last.variables == {"orgId": "3", "appId": "7"}
+    assert await fleet.list(3, "9007199254740993") == []
+    assert api.last.variables == {"orgId": "3", "appId": "9007199254740993"}
+
+
+def test_a_listed_session_carries_no_token() -> None:
+    assert "token" not in FleetSessionListing.__struct_fields__
+    document = crowdypy._generated.operations.FLEET_SESSIONS.document
+    selected = document[document.index("{", document.index("fleetSessions(")) :]
+    assert "token" not in selected.replace("gameTokenId", "").replace("orgTokenId", "")
+
+
+async def test_a_refused_list_keeps_the_apis_code(
+    api: MockApi, graphql: AsyncGraphQLClient
+) -> None:
+    api.responder = lambda sent: {
+        "errors": [{"message": "not this organization", "extensions": {"code": "SCOPE_MISSING"}}]
+    }
+    with pytest.raises(CrowdyGraphQLError) as raised:
+        await FleetSessionsAPI(graphql).list(3)
+    assert raised.value.code == "SCOPE_MISSING"
+
+
+async def test_an_admins_session_lists_and_closes_in_a_page_and_an_org_token_does_not(
+    api: MockApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_server_only, "_runtime_platform", lambda: "emscripten")
+    client = AsyncCrowdyClient(http_url="https://ck.example.test", http_client=http(api))
+
+    # An admin's session is what a page holds: the call is made and the API decides.
+    client.set_token(ADMIN_SESSION)
+    api.reply_with_root(LISTED)
+    assert len(await client.fleet_sessions.list(3)) == 2
+    assert api.last.headers["authorization"] == f"Bearer {ADMIN_SESSION}"
+    api.reply_with_root(True)
+    assert await client.fleet_sessions.close({"appId": 7, "gameTokenId": 9001}) is True
+    assert await client.admin.fleet_sessions.close({"appId": 8, "gameTokenId": 9002}) is True
+    sent = len(api.sent)
+
+    # open and refresh take an org token and nothing else, so they stay a server's.
+    for call in (
+        lambda: client.fleet_sessions.open(7),
+        lambda: client.fleet_sessions.refresh({"appId": "7", "gameTokenId": "1"}),
+    ):
+        with pytest.raises(CrowdyError, match="takes your organization's org token"):
+            await call()
+
+    # With an org token as the bearer, all four refuse before any request.
+    client.set_token(ORG_TOKEN)
+    for what, call in (
+        ("fleet_sessions.list", lambda: client.fleet_sessions.list(3)),
+        (
+            "fleet_sessions.close",
+            lambda: client.fleet_sessions.close({"appId": 7, "gameTokenId": 1}),
+        ),
+    ):
+        with pytest.raises(CrowdyError) as raised:
+            await call()
+        assert raised.value.message.startswith(f"{what} takes your organization's org token")
+    assert len(api.sent) == sent
+    await client.aclose()
+
+
+async def test_without_a_bearer_reader_list_and_close_run_only_on_a_server(
+    api: MockApi, graphql: AsyncGraphQLClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_server_only, "_runtime_platform", lambda: "ios")
+    fleet = FleetSessionsAPI(graphql)  # the bearer is unknown: refused as an org token's
+    for call in (lambda: fleet.list(3), lambda: fleet.close({"appId": "7", "gameTokenId": "1"})):
+        with pytest.raises(CrowdyError, match="Call it from a server your organization runs"):
+            await call()
+    assert api.sent == []
+    # No bearer at all is not an org token: the API answers UNAUTHENTICATED itself.
+    api.reply_with_root([])
+    assert await FleetSessionsAPI(graphql, lambda: None).list(3) == []
+
+
+def test_the_blocking_client_lists_and_an_admin_closes(api: MockApi) -> None:
+    client = CrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.Client(transport=httpx.MockTransport(api.handler)),
+    )
+    client.set_token(ADMIN_SESSION)
+    api.reply_with_root(LISTED)
+    listed = client.fleet_sessions.list(3, app_id=7)
+    assert isinstance(listed[0], FleetSessionListing)
+    assert api.last.variables == {"orgId": "3", "appId": "7"}
+    api.reply_with_root(True)
+    assert client.fleet_sessions.close({"appId": 7, "gameTokenId": listed[0].game_token_id})
+    client.close()
+
+
+async def test_settings_report_how_many_fleet_sessions_are_open(
+    api: MockApi, graphql: AsyncGraphQLClient
+) -> None:
+    api.reply_with_root(
+        {
+            "orgId": "3",
+            "enabled": True,
+            "fleetSessionsEnabled": True,
+            "maxFleetSessions": 8,
+            "fleetSessionsOpen": 2,
+            "maxFleetPlayers": 64,
+        }
+    )
+    settings = await ManagedPlayersAPI(graphql).settings(3)
+    assert settings["fleetSessionsOpen"] == 2
+    assert "fleetSessionsOpen" in api.last.query

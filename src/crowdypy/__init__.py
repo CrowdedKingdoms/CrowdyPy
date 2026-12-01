@@ -246,6 +246,11 @@ _LAZY: dict[str, str] = {
     "MAX_RETRY_AFTER_WAIT_MS": "crowdypy.errors",
     "retry_wait_ms": "crowdypy.errors",
     "MANAGED_PLAYERS_DELETE_MAX": "crowdypy.domains.managed_players",
+    # Application API v2.95.0: an organization's open fleet sessions, and counting and
+    # removing an app's recorded voxel edits
+    "FleetSessionListing": "crowdypy.domains.fleet_sessions",
+    "VOXEL_UPDATES_DELETE_MAX_CALLS": "crowdypy.domains.voxels",
+    "VoxelUpdatesDeletion": "crowdypy.domains.voxels",
 }
 _SUBMODULES = {
     "codecs",
@@ -398,6 +403,9 @@ if TYPE_CHECKING:
         FleetSessionAnswer as FleetSessionAnswer,
     )
     from crowdypy.domains.fleet_sessions import (
+        FleetSessionListing as FleetSessionListing,
+    )
+    from crowdypy.domains.fleet_sessions import (
         FleetSessionsAPI as FleetSessionsAPI,
     )
     from crowdypy.domains.fleet_sessions import fleet_current_server as fleet_current_server
@@ -510,7 +518,13 @@ if TYPE_CHECKING:
         UsersAPI as UsersAPI,
     )
     from crowdypy.domains.voxels import (
+        VOXEL_UPDATES_DELETE_MAX_CALLS as VOXEL_UPDATES_DELETE_MAX_CALLS,
+    )
+    from crowdypy.domains.voxels import (
         VoxelsAPI as VoxelsAPI,
+    )
+    from crowdypy.domains.voxels import (
+        VoxelUpdatesDeletion as VoxelUpdatesDeletion,
     )
     from crowdypy.errors import (
         ACCESS_NOT_GRANTED_CODE as ACCESS_NOT_GRANTED_CODE,

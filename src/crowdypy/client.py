@@ -134,10 +134,12 @@ class AsyncCrowdyClient:
         self.platform = PlatformAPI(self.graphql)
         self.organizations = OrganizationsAPI(self.graphql)
         self.managed_players = ManagedPlayersAPI(self.graphql)
-        #: Fleet sessions for the organization's own game servers: open, refresh and close,
-        #: with the organization's org token as this client's bearer. For a server the
+        #: Fleet sessions for the organization's own game servers: open, refresh, close and
+        #: list, with the organization's org token as this client's bearer. For a server the
         #: organization runs: an org token and a fleet token never go to a player's device.
-        self.fleet_sessions = FleetSessionsAPI(self.graphql)
+        #: An organization admin's session (``manage_players``) may ``list`` the open
+        #: sessions and ``close`` any of them.
+        self.fleet_sessions = FleetSessionsAPI(self.graphql, self.session.get_token)
         self.app_access = AppAccessAPI(self.graphql)
         self.billing = BillingAPI(self.graphql)
         self.payments = PaymentsAPI(self.graphql)
