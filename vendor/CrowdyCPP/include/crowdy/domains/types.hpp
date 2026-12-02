@@ -135,6 +135,15 @@ struct AppTokenResponse {
   bool hasAuthorizedServer() const {
     return !authorizedServerIp4.empty() && authorizedServerClientPort > 0;
   }
+  /// The player pass that came with the token (`playerPass`, Application API v2.96.0): see
+  /// PlayerPass. NULL FROM THIS SDK'S OWN CALLS IN 0.97.0. The calls that answer an app
+  /// token (mintAppToken, refresh, exchangeCode and the rest) do not select the field yet:
+  /// an Application API before v2.96.0 refuses a selection it does not know, and that
+  /// would fail every sign-in and refresh there. Until a later release selects it, get a
+  /// pass with PortalAPI::playerPass() after a mint and after each refresh. It is read here
+  /// when the answer carries it, so an answer you parse from a document of your own that
+  /// selects `playerPass` fills it.
+  NullableString playerPass;
 
   /// Checked migration helper for the native UDP int64 wire tail.
   std::optional<std::int64_t> gameTokenIdInt64() const {
@@ -166,6 +175,30 @@ struct AppTokenResponse {
       r.authorizedServerIp4 = srv["ip4"].asString();
       r.authorizedServerClientPort = static_cast<int>(srv["clientPort"].asInt64());
     }
+    r.playerPass = NullableString::fromJson(j["playerPass"]);
+    return r;
+  }
+};
+
+/// A player pass and when it expires, as PortalAPI::playerPass answers it (`playerPass`,
+/// 0.97.0, Application API v2.96.0; cks-minecraft-mod MC-35).
+///
+/// A pass is a signed statement from Crowded Kingdoms that a player is signed in to an app.
+/// An organization's game server shows it on its hub connection (ExecConnection::vouch),
+/// and an app that requires a pass (ExecAPI::setCallAsPolicy) then accepts the hub calls
+/// the server makes for that player. It signs nobody in and opens no connection. Keep it on
+/// your servers, and do not log it.
+struct PlayerPass {
+  /// The pass, to hand to ExecConnection::vouch as it is.
+  std::string pass;
+  /// ISO-8601: when the pass expires, which is when the app token it was asked with does
+  /// (30 minutes at most). After a refresh, ask again with the new token.
+  std::string expiresAt;
+
+  static PlayerPass fromJson(const graphql::Json& j) {
+    PlayerPass r;
+    r.pass = j["pass"].asString();
+    r.expiresAt = j["expiresAt"].asString();
     return r;
   }
 };

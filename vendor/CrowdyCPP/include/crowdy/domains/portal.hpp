@@ -213,6 +213,45 @@ class PortalAPI : public DomainBase {
     return refreshBlocking(kRefreshWithServer, vars, install);
   }
 
+  /// The PlayerPass document (0.97.0). It is written here because the published schema this
+  /// SDK generates from does not carry Application API v2.96.0 yet; it moves to
+  /// operations/portal/ when it does (AGENTS.md, "What to do when the published schema has
+  /// v2.96").
+  static constexpr std::string_view kPlayerPassDocument =
+      R"gql(query PlayerPass {
+  playerPass {
+    pass
+    expiresAt
+  }
+})gql";
+
+  /// A player pass for the app token this client holds (`playerPass`; 0.97.0, Application
+  /// API v2.96.0, cks-minecraft-mod MC-35): for that token's player and app, expiring when
+  /// the token does. An organization's game server shows it on its hub connection
+  /// (ExecConnection::vouch), and an app that requires a pass then accepts the hub calls
+  /// the server makes for the player.
+  ///
+  /// THE CLIENT'S BEARER MUST BE THE PLAYER'S APP TOKEN. A session token is refused
+  /// `APP_TOKEN_REQUIRED` and an org token `ORG_TOKEN_NOT_ALLOWED`: the org token is what a
+  /// pass is proof against, so it cannot ask for one. A player whose access to the app has
+  /// ended is refused with the reason, as at sign-in. On a game server this is the
+  /// per-player client it built from the player's app token.
+  ///
+  /// CALL IT AFTER A MINT AND AFTER EACH REFRESH, then vouch with what it answers: a pass
+  /// expires with its token, and in 0.97.0 the token's own answer does not carry one
+  /// (AppTokenResponse::playerPass). An Application API before v2.96.0 refuses the field.
+  PlayerPass playerPass() const {
+    return PlayerPass::fromJson(execUnwrap(kPlayerPassDocument, graphql::JVal(), "PlayerPass"));
+  }
+
+  void playerPassAsync(std::function<void(graphql::GraphQLOutcome, PlayerPass)> cb) const {
+    execUnwrapAsync(kPlayerPassDocument, graphql::JVal(), "PlayerPass",
+                    [cb = std::move(cb)](graphql::GraphQLOutcome out) mutable {
+                      PlayerPass pass = out.ok() ? PlayerPass::fromJson(out.data) : PlayerPass{};
+                      cb(std::move(out), std::move(pass));
+                    });
+  }
+
   /// How the blocking refresh() waits between two sends: called with the milliseconds to
   /// wait. Unset, it sleeps the calling thread. For a caller with a scheduler of its own,
   /// and for tests (as GameSessionOptions::sleep).
