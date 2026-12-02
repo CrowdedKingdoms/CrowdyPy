@@ -11,7 +11,7 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
-**v0.43.0: the player pass.** Every call that answers an app token answers the player's pass with it (`player_pass`), and `portal.player_pass()` answers one for a token in hand. A game server shows it on its hub connection with `hubs.vouch(player, pass_)`, and an app chooses with `exec.set_call_as_policy(app_id, True)` to take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs Application API v2.96.0 for every call that answers an app token, because those calls now select `playerPass`, and ck-exec 0.27.0 on the hub servers for `vouch` and the setting. Not in this release: a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.97.0; schema at CrowdyJS 18.43.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
+**v0.43.0: the player pass.** Every call that answers an app token answers the player's pass with it (`player_pass`), and `portal.player_pass()` answers one for a token in hand. A game server shows it on its hub connection with `hubs.vouch(player, pass_)`, and an app chooses with `exec.set_call_as_policy(app_id, True)` to take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs Application API v2.96.0 for every call that answers an app token, because those calls now select `playerPass`, and ck-exec 0.27.0 on the hub servers for `vouch` and the setting. Both have been on dev, test, and prod since December 2, 2026. The pass is proven live on dev with CrowdyJS and CrowdyCPP, and this SDK's live suite has not run it yet. Not in this release: a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.97.1; schema at CrowdyJS 18.43.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
 
 **v0.42.1: 0.42.0 with CrowdyCPP 0.96.1 vendored.** 0.42.0 stayed on dev, and 0.42.1 is the 0.42 release for test and prod. It needs what 0.42.0 needs, and your code needs no change. One thing behaves differently: the hub gateway that `client.exec.connect` dials is refused when its host or port has a percent sign or a character outside ASCII (`crowdypy.estate.why_host_not_plain`, the check the follow rule makes). Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [MIGRATION.md](MIGRATION.md).
 
@@ -908,6 +908,9 @@ except CrowdyExecError as refused:
 
 - **Every answer that carries an app token carries the player's pass** (`playerPass`), and
   the pass expires when that token does.
+- **A pass is a string of 1 to 2,048 bytes, or there is none.** Anything else an answer
+  carries is read as `None`, so `signed_in.player_pass is not None` means there is a pass a
+  hub server can read. The same holds for `PlayerPass.pass_`.
 - **The SDK never vouches by itself.** A hub server before ck-exec 0.27.0 ends a session
   that sends a frame it does not know. Call `vouch` only where the hub servers run ck-exec
   0.27.0 or later.
@@ -924,7 +927,8 @@ except CrowdyExecError as refused:
 - **A vouch costs 4 calls** of the connection's call limit.
 - **Keep a pass out of your logs,** as you keep a token. The repr of the frame and of a
   `PlayerPass` shows `pass_=<redacted>`, the repr of an `AppTokenResponse` shows neither its
-  token nor its pass, and no error message shows a pass.
+  token nor its pass, and no error message shows a pass. A pretty printer that asks a value
+  for its fields (`rich`) is shown `<redacted>` in their place.
 - **With the setting off, nothing changes:** a call for a player passes without a pass, as
   before.
 

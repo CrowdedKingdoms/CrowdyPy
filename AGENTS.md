@@ -520,15 +520,29 @@ frame `0x06` on a server connection. An app's setting makes `call_as` need one.
   `test_fixture_provenance.py` holds this copy to both.
 - **Not in the release:** a sign-out does not end a pass before its expiry (30 minutes at
   most), and `jti` is not enforced.
-- **The pins: CrowdyJS 18.43.0 (`dev/v18.43.0`, 6c7ee79) and CrowdyCPP 0.97.0
-  (`dev/v0.97.0`, bdf9e1b).** The branch was written before either was tagged, and the pin
-  pass added what the pinned schema then allowed. **CrowdyCPP 0.97.0 is itself pinned to
-  CrowdyJS 18.42.0** (its pass documents are in its headers), so with CrowdyPy at 18.43.0
-  the two CrowdyJS pins differ: `vendor_crowdycpp.py --check` and
-  `test_studio_diagnostics.py::test_the_fixture_is_the_pinned_contract` refuse this tree,
-  and a promotion would too, until the vendored CrowdyCPP is a release pinned to 18.43.0.
-  That gate is not to be loosened: vendor that release when it is tagged, write the parity
-  matrix again, and take this sentence out.
+- **The pins: CrowdyJS 18.43.0 (`dev/v18.43.0`, 6c7ee79) and CrowdyCPP 0.97.1
+  (`dev/v0.97.1`, 4fa5887), which is pinned to that CrowdyJS.** The branch was written
+  before either was tagged, and vendored 0.97.0 first, which was pinned to CrowdyJS 18.42.0:
+  `vendor_crowdycpp.py --check` refused the two pins until 0.97.1 existed. That gate is not
+  to be loosened. CrowdyCPP 0.97.1 changed nothing under `replication/`, `session/` or
+  `core/`. Application API v2.96.0 and ck-exec 0.27.0 are on every tier since 2026-12-02.
+- **A pass is a string of 1 to 2,048 bytes, or it is absent** (`utils.pass_or_absent`,
+  CrowdyCPP's `passOrAbsent`; `PASS_MAX_BYTES` is the one bound, and `EXEC_PASS_MAX_BYTES` is
+  it). `portal._app_token` and `portal._player_pass` read every answer through it BEFORE
+  the struct is checked, so a `playerPass` of another type never fails the sign-in it came
+  with, and `__post_init__` holds a struct built by hand to the same rule. `player_pass is
+  not None` therefore means a pass `vouch` would send. A new answer type that carries a
+  pass goes through it too.
+- **A struct that holds a credential answers `__rich_repr__` itself**
+  (`utils.redacted_rich_repr`). `msgspec.Struct` answers rich's protocol with every field as
+  it is, whatever `__repr__` says, so a redacting `__repr__` alone left the token and the
+  pass in `rich.print`, a rich log handler and a traceback that shows locals.
+  `AppTokenResponse`, `PlayerPass`, `AuthResponse`, `FleetSessionAnswer` and `ExecEndpoint`
+  define both. A new struct with a token, a pass or a key defines both, and
+  `test_a_pretty_printer_is_shown_no_token_and_no_pass` names it. `ExecVouch` is a
+  dataclass and `FleetPlayerToken` and `TokenMaterial` are named tuples: rich shows such a
+  value's own repr when it has one, so each has a repr that redacts (`TokenMaterial` had
+  none until 0.43.0, and its repr showed the token).
 - **The floor rose: every call that answers an app token needs Application API v2.96.0.**
   `_APP_TOKEN_FIELDS` selects `playerPass` exactly as CrowdyJS 18.43.0's documents do
   (between `launchUrl` and `runtimeGate`). `AppTokenResponse.player_pass` is optional on
@@ -550,7 +564,10 @@ frame `0x06` on a server connection. An app's setting makes `call_as` need one.
   never released.
 - **Tests.** `tests/unit/test_exec_gateway.py` (the frame, `vouch`, the refusals) and
   `tests/unit/domains/test_player_pass.py` (the token answers, `player_pass`, the setting,
-  that no repr shows a pass). Nothing of 0.43.0 has run live.
+  that no repr shows a pass, what is not a pass). **Nothing of 0.43.0 has run live for this
+  SDK**: the pass is proven on dev with CrowdyJS and CrowdyCPP. The live fleet suite's hub
+  step has an opt-in vouch step (`CROWDY_FLEET_HUB_VOUCH=1`, `docs/e2e-coverage.md`), which
+  reuses the suite's four managed players.
 
 ## Releasing
 

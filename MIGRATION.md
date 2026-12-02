@@ -5,8 +5,10 @@ new minor may change the API. Read the section for every minor you skip.
 
 ## 0.43.0
 
-The player pass, for an organization's game server that makes hub calls for players. Vendors CrowdyCPP 0.97.0
-and syncs CrowdyJS 18.43.0's schema and operations. It follows Application API v2.96.0 and ck-exec 0.27.0.
+The player pass, for an organization's game server that makes hub calls for players. Vendors CrowdyCPP 0.97.1
+and syncs CrowdyJS 18.43.0's schema and operations. It follows Application API v2.96.0 and ck-exec 0.27.0, which
+have been on dev, test, and prod since December 2, 2026. The pass is proven live on dev with CrowdyJS and
+CrowdyCPP. This SDK's live suite has a step for it that has not run yet.
 
 **One change needs a server release:** every call that answers an app token now selects `playerPass`, so
 `portal.mint_app_token`, `exchange_code`, `refresh`, `exchange_managed_player_assertion`, and
@@ -56,8 +58,17 @@ What is new:
   change reaches the hubs within about a minute and needs no deploy. Turning it on is refused `FEATURE_DISABLED`
   where the hub servers do not check passes yet, and `NOT_FOUND` for an app with no hubs deployed.
   `set_call_as_policy` raises `TypeError` before any request for a `requires_pass` that is not a `bool`.
+- **A pass is a string of 1 to 2,048 bytes, or there is none.** A `playerPass` that is null, missing, of another
+  type, empty, or longer is read as `None`, in a token answer and in `PlayerPass.pass_`. So
+  `answer.player_pass is not None` means there is a pass a hub server can read, and a pass that is no pass never
+  fails the sign-in it came with.
 - **No repr and no message shows a pass.** The repr of a `PlayerPass` shows `pass_=<redacted>`, and the repr of
   an `AppTokenResponse` shows neither its token nor its pass.
+- **A pretty printer is shown no token and no pass.** `rich` asks a value for its fields, whatever its repr
+  says, and until 0.43.0 that showed the token of an `AppTokenResponse`, an `AuthResponse`, a
+  `FleetSessionAnswer`, and an `ExecEndpoint`. Each now answers `<redacted>` for its token and its pass. The repr
+  of a `TokenMaterial` showed its token, and now redacts it. If you print these values with `rich`, log
+  tracebacks that show locals, or log a `TokenMaterial`, check what your earlier logs hold.
 
 New names on the package: `PlayerPass`, `ExecCallAsPolicy`, `ExecVouchReply`, `EXEC_PASS_REQUIRED`,
 `EXEC_PASS_INVALID`, `EXEC_PASS_MAX_BYTES`, `APP_TOKEN_REQUIRED_CODE`, and `app_token_required_of`.
