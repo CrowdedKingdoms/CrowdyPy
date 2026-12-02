@@ -3,6 +3,49 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.43.0
+
+The player pass, for an organization's game server that makes hub calls for players. Your code needs no change,
+and nothing behaves differently until you call `vouch`. It needs ck-exec 0.27.0 on the hub servers and
+Application API v2.96.0. The vendored CrowdyCPP and the CrowdyJS schema are 0.42.1's.
+
+A call a game server makes for a player (`call_as`) names the player, and until now nothing checked the name.
+A pass is a short signed statement from the Application API: this player is signed in to this app. A game
+server shows a player's pass on its hub connection, and an app can choose to take a call for a player only with
+that player's pass.
+
+What is new:
+
+- **`hubs.vouch(player, pass_)`** shows a player's pass on a server connection (`exec.connect_as_server`), on
+  the async connection and on the blocking one. It sends client frame `0x06` and returns an `ExecVouchReply`:
+  `ok` when the pass was taken, otherwise the refusal, with `status`, `message`, `pass_invalid()`, and `error`
+  (the `CrowdyExecError` a call would raise). It raises only when no reply came, `Denied` on a connection that
+  is not a server's, and `ValueError` before anything is sent for a pass that is empty or longer than 2,048
+  bytes (`EXEC_PASS_MAX_BYTES`).
+- **The SDK never vouches by itself.** A hub server before ck-exec 0.27.0 ends a session that sends a frame it
+  does not know. Call `vouch` only where the hub servers run ck-exec 0.27.0 or later.
+- **A pass belongs to the connection it was shown on.** Vouch again after a reconnect (`on_reconnect`), and
+  after each refresh of the player's token, which answers a new pass. A later vouch for the same player replaces
+  the earlier one. A vouch costs 4 calls of the connection's call limit.
+- **`CrowdyExecError.pass_required()` and `pass_invalid()`** read the two refusals. `pass_required()` is true
+  for a `call_as` that was refused because the app takes a call for a player only with the player's pass and
+  the connection holds none that is live: vouch, then call again. `pass_invalid()` is true for a pass that was
+  not taken: it expired, or it is for another player, another app, or another organization. Both are `Denied`
+  replies whose text starts `PASS_REQUIRED: ` or `PASS_INVALID: `.
+- **`ExecVouch`** is the frame (`rid`, `player`, `pass_`), encoded by `encode_exec_frame`. Its repr never shows
+  the pass, and no message does.
+
+Where the pass comes from. From Application API v2.96.0, every answer that carries an app token carries the
+player's pass beside it (`playerPass`), and the pass expires when that token does. Your server reads it from
+the answer of its own sign-in or refresh call for the player.
+
+What is not in this release:
+
+- **The SDK's own calls for a pass and for the setting.** This release does not select `playerPass` in the
+  token answers it makes, and it has no wrapper for the `playerPass` query, for `execCallAsPolicy`, or for
+  `setExecCallAsPolicy`. Call them with `client.graphql.query(...)`.
+- **A sign-out does not end a pass.** A pass stays good until its expiry, 30 minutes at most.
+
 ## 0.42.1
 
 0.42.0 with CrowdyCPP 0.96.1 vendored in place of 0.96.0. It needs what 0.42.0 needs, and your code needs no

@@ -11,6 +11,8 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
+**v0.43.0: the player pass.** A game server shows a player's pass on its hub connection with `hubs.vouch(player, pass_)`, and an app can take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs ck-exec 0.27.0 and Application API v2.96.0. Not in this release: the SDK's own calls for a pass and for the app's setting, and a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
+
 **v0.42.1: 0.42.0 with CrowdyCPP 0.96.1 vendored.** 0.42.0 stayed on dev, and 0.42.1 is the 0.42 release for test and prod. It needs what 0.42.0 needs, and your code needs no change. One thing behaves differently: the hub gateway that `client.exec.connect` dials is refused when its host or port has a percent sign or a character outside ASCII (`crowdypy.estate.why_host_not_plain`, the check the follow rule makes). Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [MIGRATION.md](MIGRATION.md).
 
 **v0.42.0: open fleet sessions are listed, recorded voxel edits are counted and removed, and a game client stays on an address that answers.** `fleet_sessions.list(org_id)` lists an organization's open fleet sessions, an admin of the organization closes any of them with `fleet_sessions.close`, and `managed_players.settings` reports `fleetSessionsOpen`. `voxels.count` counts an app's recorded voxel edits, and `voxels.delete` and `voxels.delete_until_complete` remove them; a removal is a dry run unless the input says `dryRun` false. `portal.refresh` sends a refresh again when no answer came, and the client's requests follow the address a refresh's answer names. A client built with `discovery_url` re-discovers after three requests in a row got no answer, and follows no answer onto an address it could not reach (`client.rediscover_away_from`). Needs Application API v2.95.0; the address in a refresh's answer is meant for v2.95.1 and later. Vendors CrowdyCPP 0.96.0; schema at CrowdyJS 18.42.0. See [A game client stays on an address that answers](#a-game-client-stays-on-an-address-that-answers) and [MIGRATION.md](MIGRATION.md).
@@ -873,6 +875,53 @@ await hubs.call_as(carry.user_id, "player", player_key, "grant", {"gold": 10})  
   API's error. For the reconnects that follow, `hubs.last_connect_failure()` is an
   `ApiFailure` with the refusal's `code` and `retry_after_ms`: `platform_busy()` means wait
   that long and call again.
+
+### A call for a player can need the player's pass
+
+A call made with `call_as` names a player, and the name is your organization's word. An app
+can choose to take such a call only with the player's pass (0.43.0, ck-exec 0.27.0,
+Application API v2.96.0). A pass is a short signed statement from the Application API: this
+player is signed in to this app. Your server shows it once for a player on a connection:
+
+```python
+# `answer` is what your server's own sign-in or refresh call for the player answered.
+reply = await hubs.vouch(answer["userId"], answer["playerPass"])
+if not reply.ok:
+    ...  # reply.pass_invalid(): the pass expired, or it is another player's or another app's
+
+try:
+    await hubs.call_as(answer["userId"], "player", player_key, "grant", {"gold": 10})
+except CrowdyExecError as refused:
+    if not refused.pass_required():
+        raise
+    ...  # the connection holds no live pass for this player: vouch, then call again
+```
+
+- **Every answer that carries an app token carries the player's pass** (`playerPass`), and
+  the pass expires when that token does.
+- **The SDK never vouches by itself.** A hub server before ck-exec 0.27.0 ends a session
+  that sends a frame it does not know. Call `vouch` only where the hub servers run ck-exec
+  0.27.0 or later.
+- **A pass belongs to the connection it was shown on.** Vouch again after a reconnect
+  (`hubs.on_reconnect`), and after each refresh of the player's token, which answers a new
+  pass. A later vouch for the same player replaces the earlier one.
+- **`vouch` returns the reply.** `reply.ok` is true when the pass was taken. Otherwise
+  `reply.status` and `reply.message` are the refusal, `reply.pass_invalid()` reads a pass
+  that was not taken, and `reply.error` is the `CrowdyExecError` a call would raise. `vouch`
+  raises only when no reply came.
+- **A refused call says which.** `CrowdyExecError.pass_required()` is true when the app
+  needs a pass and the connection holds none that is live for the player.
+  `pass_invalid()` is true for a pass that was not taken.
+- **A vouch costs 4 calls** of the connection's call limit.
+- **Keep a pass out of your logs,** as you keep a token. The repr of the frame shows
+  `pass_=<redacted>`, and no error message shows a pass.
+- **With the setting off, nothing changes:** a call for a player passes without a pass, as
+  before.
+
+What is not in this release: the SDK does not select `playerPass` in the token answers it
+makes, and it has no wrapper for the `playerPass` query or for the app's setting
+(`execCallAsPolicy`, `setExecCallAsPolicy`). And a sign-out does not end a pass: it stays
+good until its expiry, 30 minutes at most.
 
 ### Refusals carry a code
 

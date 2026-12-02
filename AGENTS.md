@@ -489,6 +489,48 @@ whether its CrowdyCPP version can leave dev.
   the README's first `**vX.Y.Z` line and MIGRATION's first heading are 0.42.1's, above
   0.42.0's, which stay.
 
+## The player pass (0.43.0)
+
+cks-minecraft-mod MC-35: a hub can tell whether Crowded Kingdoms checked the player a game
+server names. Application API v2.96.0 issues a pass (a signed statement that this player is
+signed in to this app) with every app-token answer, and ck-exec 0.27.0 takes it in client
+frame `0x06` on a server connection. An app's setting makes `call_as` need one.
+
+- **`vouch` is explicit, and stays so.** `AsyncExecConnection.vouch` and `ExecConnection.vouch`
+  (`exec_gateway.py`, both by hand) send `ExecVouch`. The SDK never sends it by itself: a
+  host before ck-exec 0.27.0 ends a session that sends a frame it does not know. Do not add
+  an automatic vouch (on connect, on reconnect, before a `call_as`) without a way to know
+  the host's version.
+- **A pass belongs to the connection.** The gateway keeps `player -> expiry` for a socket, so
+  a server vouches again after a reconnect and after each refresh of the player's token.
+  The connection keeps no pass in a Python attribute, and re-sends none.
+- **`vouch` returns the reply and raises only for no reply** (`ExecVouchReply`: `ok`,
+  `status`, `message`, `pass_invalid()`, `error`). A pass that was not taken is an expected
+  answer for a server that vouches for many players. `_reply_to` is the shared send with the
+  one retry after a lost connection or a `Moved` reply; `_call_frame` raises on top of it.
+- **The refusals are a prefix of a `Denied` reply's text**, because a new status number
+  would change a type hubs share: `PASS_REQUIRED: ` (a call-as with no live pass) and
+  `PASS_INVALID: ` (a pass that was not taken). `CrowdyExecError.pass_required()` and
+  `pass_invalid()` match the status and the prefix, never the wording after it.
+- **A pass is a credential: it is never shown.** `ExecVouch`'s repr redacts it, and
+  `exec_pass_bytes` raises without the value. 2,048 bytes at most (`EXEC_PASS_MAX_BYTES`): a
+  longer one does not decode at the gateway, which ends the session.
+- **`tests/fixtures/exec-client-frames.json` is ck-exec's `client-frames.json`**, byte for
+  byte (two vouch frames, three replies). CrowdyJS and CrowdyCPP carry the same file, and
+  `test_fixture_provenance.py` holds this copy to both.
+- **Not in the release:** a sign-out does not end a pass before its expiry (30 minutes at
+  most), and `jti` is not enforced.
+- **What waits for the pin at CrowdyJS 18.43.0 and CrowdyCPP 0.97.0** (the branch was
+  written before either was tagged). `portal.player_pass()` (the `playerPass` query),
+  `exec.call_as_policy(app_id)` and `exec.set_call_as_policy(app_id, requires_pass)`: an
+  inline document is validated against the pinned `schema.gql` (`test_sdk_audience.py`), and
+  18.42.0's schema has none of the three, so they come with the pin and not around the
+  gate. `playerPass` in `_APP_TOKEN_FIELDS` and `AppTokenResponse.player_pass` come then
+  too, and raise the floor of every token call to Application API v2.96.0. Until the pin,
+  two provenance tests fail on `exec-client-frames.json`, which is already ck-exec 0.27.0's
+  file. Then take the README's and MIGRATION's "not in this release" lines about the SDK's
+  own calls out.
+
 ## Releasing
 
 The version lives in six places that `tests/unit/test_release_versions.py` holds together:
