@@ -11,7 +11,7 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
-**v0.43.0: the player pass.** A game server shows a player's pass on its hub connection with `hubs.vouch(player, pass_)`, and an app can take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs ck-exec 0.27.0 and Application API v2.96.0. Not in this release: the SDK's own calls for a pass and for the app's setting, and a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
+**v0.43.0: the player pass.** Every call that answers an app token answers the player's pass with it (`player_pass`), and `portal.player_pass()` answers one for a token in hand. A game server shows it on its hub connection with `hubs.vouch(player, pass_)`, and an app chooses with `exec.set_call_as_policy(app_id, True)` to take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs Application API v2.96.0 for every call that answers an app token, because those calls now select `playerPass`, and ck-exec 0.27.0 on the hub servers for `vouch` and the setting. Not in this release: a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.97.0; schema at CrowdyJS 18.43.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
 
 **v0.42.1: 0.42.0 with CrowdyCPP 0.96.1 vendored.** 0.42.0 stayed on dev, and 0.42.1 is the 0.42 release for test and prod. It needs what 0.42.0 needs, and your code needs no change. One thing behaves differently: the hub gateway that `client.exec.connect` dials is refused when its host or port has a percent sign or a character outside ASCII (`crowdypy.estate.why_host_not_plain`, the check the follow rule makes). Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [MIGRATION.md](MIGRATION.md).
 
@@ -884,18 +884,27 @@ Application API v2.96.0). A pass is a short signed statement from the Applicatio
 player is signed in to this app. Your server shows it once for a player on a connection:
 
 ```python
-# `answer` is what your server's own sign-in or refresh call for the player answered.
-reply = await hubs.vouch(answer["userId"], answer["playerPass"])
+# `signed_in` is the answer of the call that signed the player in or refreshed their token.
+# A server that was given only the token asks for the pass with the client that holds it:
+#     held = await player_client.portal.player_pass()   # held.pass_, held.expires_at
+reply = await hubs.vouch(signed_in.user_id, signed_in.player_pass)
 if not reply.ok:
     ...  # reply.pass_invalid(): the pass expired, or it is another player's or another app's
 
 try:
-    await hubs.call_as(answer["userId"], "player", player_key, "grant", {"gold": 10})
+    await hubs.call_as(signed_in.user_id, "player", player_key, "grant", {"gold": 10})
 except CrowdyExecError as refused:
     if not refused.pass_required():
         raise
     ...  # the connection holds no live pass for this player: vouch, then call again
 ```
+
+| Call | Application API | Answer |
+| --- | --- | --- |
+| `AppTokenResponse.player_pass` | every call that answers an app token | The pass for the token's player and app. `None` when hubs are not set up on the tier |
+| `portal.player_pass()` | `playerPass` | A `PlayerPass` (`pass_`, `expires_at`) for the app token the client holds |
+| `exec.call_as_policy(app_id)` | `execCallAsPolicy` | An `ExecCallAsPolicy` (`app_id`, `requires_pass`) |
+| `exec.set_call_as_policy(app_id, requires_pass)` | `setExecCallAsPolicy` | The `ExecCallAsPolicy` that stands |
 
 - **Every answer that carries an app token carries the player's pass** (`playerPass`), and
   the pass expires when that token does.
@@ -913,15 +922,29 @@ except CrowdyExecError as refused:
   needs a pass and the connection holds none that is live for the player.
   `pass_invalid()` is true for a pass that was not taken.
 - **A vouch costs 4 calls** of the connection's call limit.
-- **Keep a pass out of your logs,** as you keep a token. The repr of the frame shows
-  `pass_=<redacted>`, and no error message shows a pass.
+- **Keep a pass out of your logs,** as you keep a token. The repr of the frame and of a
+  `PlayerPass` shows `pass_=<redacted>`, the repr of an `AppTokenResponse` shows neither its
+  token nor its pass, and no error message shows a pass.
 - **With the setting off, nothing changes:** a call for a player passes without a pass, as
   before.
 
-What is not in this release: the SDK does not select `playerPass` in the token answers it
-makes, and it has no wrapper for the `playerPass` query or for the app's setting
-(`execCallAsPolicy`, `setExecCallAsPolicy`). And a sign-out does not end a pass: it stays
-good until its expiry, 30 minutes at most.
+- **`portal.player_pass()` takes the player's app token as the bearer.** The SDK sends
+  whatever token the client holds. The Application API refuses a session token
+  `APP_TOKEN_REQUIRED` (`app_token_required_of(err)`) and an org token
+  `ORG_TOKEN_NOT_ALLOWED`: an org token is what a pass is proof against, so it cannot ask
+  for one.
+- **The app's developer turns the setting on last,** after the app's servers vouch:
+  `exec.set_call_as_policy(app_id, True)`, with a person's session that holds `manage_apps`.
+  An org token and an app token are refused, so a server's credential cannot switch the
+  requirement off. The change reaches the hubs within about a minute and needs no deploy.
+  It is refused `FEATURE_DISABLED` where the hub servers do not check passes yet, and
+  `NOT_FOUND` for an app with no hubs deployed.
+- **Every call that answers an app token needs Application API v2.96.0,** because those
+  calls now select `playerPass`: `portal.mint_app_token`, `exchange_code`, `refresh`,
+  `exchange_managed_player_assertion`, and `sign_in_with_minecraft`.
+
+What is not in this release: a sign-out does not end a pass. It stays good until its expiry,
+30 minutes at most.
 
 ### Refusals carry a code
 

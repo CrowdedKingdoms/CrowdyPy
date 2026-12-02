@@ -34,10 +34,13 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
-- 0.43.0's `vouch` needs hub servers on ck-exec 0.27.0 or later: an earlier one ends a session that sends the
-  frame, so the SDK never sends it by itself. A pass is issued by Application API v2.96.0, and the app's setting
-  that makes call-as need a pass needs both. `pass_required()` and `pass_invalid()` read what ck-exec 0.27.0
-  answers. Every call 0.42.1 has needs what it needed.
+- 0.43.0 selects `playerPass` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
+  `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API
+  v2.96.0; through 0.42.1 they needed v2.90.0. `portal.player_pass`, `exec.call_as_policy`, and
+  `exec.set_call_as_policy` need v2.96.0 too. An older Application API answers these with a GraphQL validation
+  error. `vouch` needs hub servers on ck-exec 0.27.0 or later: an earlier one ends a session that sends the
+  frame, so the SDK never sends it by itself. The app's setting that makes call-as need a pass needs both, and
+  `pass_required()` and `pass_invalid()` read what ck-exec 0.27.0 answers.
 - 0.42.1 needs what 0.42.0 needs, and nothing more. It vendors CrowdyCPP 0.96.1 where 0.42.0 vendors 0.96.0, and
   it is the 0.42 release for test and prod: 0.42.0 stayed on dev. Application API v2.95.1 has been on dev and
   test since December 1, 2026, and on prod since December 2, 2026.

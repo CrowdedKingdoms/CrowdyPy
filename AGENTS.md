@@ -520,16 +520,37 @@ frame `0x06` on a server connection. An app's setting makes `call_as` need one.
   `test_fixture_provenance.py` holds this copy to both.
 - **Not in the release:** a sign-out does not end a pass before its expiry (30 minutes at
   most), and `jti` is not enforced.
-- **What waits for the pin at CrowdyJS 18.43.0 and CrowdyCPP 0.97.0** (the branch was
-  written before either was tagged). `portal.player_pass()` (the `playerPass` query),
-  `exec.call_as_policy(app_id)` and `exec.set_call_as_policy(app_id, requires_pass)`: an
-  inline document is validated against the pinned `schema.gql` (`test_sdk_audience.py`), and
-  18.42.0's schema has none of the three, so they come with the pin and not around the
-  gate. `playerPass` in `_APP_TOKEN_FIELDS` and `AppTokenResponse.player_pass` come then
-  too, and raise the floor of every token call to Application API v2.96.0. Until the pin,
-  two provenance tests fail on `exec-client-frames.json`, which is already ck-exec 0.27.0's
-  file. Then take the README's and MIGRATION's "not in this release" lines about the SDK's
-  own calls out.
+- **The pins: CrowdyJS 18.43.0 (`dev/v18.43.0`, 6c7ee79) and CrowdyCPP 0.97.0
+  (`dev/v0.97.0`, bdf9e1b).** The branch was written before either was tagged, and the pin
+  pass added what the pinned schema then allowed. **CrowdyCPP 0.97.0 is itself pinned to
+  CrowdyJS 18.42.0** (its pass documents are in its headers), so with CrowdyPy at 18.43.0
+  the two CrowdyJS pins differ: `vendor_crowdycpp.py --check` and
+  `test_studio_diagnostics.py::test_the_fixture_is_the_pinned_contract` refuse this tree,
+  and a promotion would too, until the vendored CrowdyCPP is a release pinned to 18.43.0.
+  That gate is not to be loosened: vendor that release when it is tagged, write the parity
+  matrix again, and take this sentence out.
+- **The floor rose: every call that answers an app token needs Application API v2.96.0.**
+  `_APP_TOKEN_FIELDS` selects `playerPass` exactly as CrowdyJS 18.43.0's documents do
+  (between `launchUrl` and `runtimeGate`). `AppTokenResponse.player_pass` is optional on
+  purpose, as `user_id` is: `adopt_app_token` takes an answer an organization's server made.
+- **`portal.player_pass()` sends whatever token the client holds** and lets the Application
+  API refuse another kind (`APP_TOKEN_REQUIRED` for a session, read by
+  `app_token_required_of`; `ORG_TOKEN_NOT_ALLOWED` for an org token). Do not add a check of
+  the token's kind: an app token has no prefix to tell it by. `PlayerPass` has `pass_`
+  (`pass` is a keyword) and a repr that redacts it; `AppTokenResponse`'s repr names a fixed
+  set of fields, and a field added to it must not be the token or the pass.
+- **`exec.call_as_policy` and `exec.set_call_as_policy(app_id, requires_pass)`** send
+  CrowdyJS's documents (`operations/exec/Exec.graphql`). CrowdyJS takes an input object;
+  here the two values are arguments, and `requires_pass` must be a `bool` (`TypeError`
+  before any request), because a value that only reads as true must not switch the
+  requirement on. A person's session with `manage_apps`: the API refuses an org token and
+  an app token, and the SDK adds no check of its own.
+- **`EXEC_PASS_REQUIRED` and `EXEC_PASS_INVALID` are CrowdyJS's names** (the words before
+  `": "`). The branch first had `PASS_REQUIRED_PREFIX` and `PASS_INVALID_PREFIX`; they were
+  never released.
+- **Tests.** `tests/unit/test_exec_gateway.py` (the frame, `vouch`, the refusals) and
+  `tests/unit/domains/test_player_pass.py` (the token answers, `player_pass`, the setting,
+  that no repr shows a pass). Nothing of 0.43.0 has run live.
 
 ## Releasing
 
