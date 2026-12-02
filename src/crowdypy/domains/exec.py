@@ -39,7 +39,7 @@ from crowdypy.errors import (
     CrowdyProtocolError,
     retry_wait_ms,
 )
-from crowdypy.estate import same_estate_hosts
+from crowdypy.estate import same_estate_hosts, why_host_not_plain
 from crowdypy.utils import bigint, decode_base64, encode_base64
 
 if TYPE_CHECKING:
@@ -737,6 +737,12 @@ def exec_gateway_refusal(game_api_url: str, gateway_url: str) -> str | None:
     API) on the estate of the game API or of this release's default origin, or a loopback
     gateway for a loopback game API; two IP addresses are one estate only when equal. The
     connect token goes nowhere else, whatever the game API answers.
+
+    A gateway whose host or port has a percent sign or a character outside ASCII is refused,
+    on any estate (0.42.1, :func:`crowdypy.estate.why_host_not_plain`, the check
+    :func:`crowdypy.estate.why_not_follow` makes): the host is compared as it is written and
+    never decoded. CrowdyJS needs no such case: its URL parser normalizes the host it
+    compares.
     """
     gateway = _parse_url(gateway_url)
     if gateway is None:
@@ -745,6 +751,13 @@ def exec_gateway_refusal(game_api_url: str, gateway_url: str) -> str | None:
         return f"{gateway.scheme}: is not a WebSocket scheme"
     if gateway.credentials:
         return "it carries credentials"
+    # The same refusal crowdypy.estate.why_not_follow makes, by the same function (0.42.1):
+    # the estate check below compares the gateway's host as it is written, and a WebSocket
+    # client may decode a percent sign or convert a name outside ASCII before it dials. The
+    # connect token rides in the query string to whatever is dialed.
+    not_plain = why_host_not_plain(gateway_url)
+    if not_plain is not None:
+        return not_plain
     api = _parse_url(game_api_url)
     if api is None:
         # Described and never shown: a URL that is not absolute can still carry credentials.

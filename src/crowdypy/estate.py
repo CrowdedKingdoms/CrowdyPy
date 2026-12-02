@@ -44,6 +44,7 @@ __all__ = [
     "is_same_estate",
     "may_follow",
     "same_estate_hosts",
+    "why_host_not_plain",
     "why_not_follow",
     "why_not_move",
 ]
@@ -132,6 +133,28 @@ def _scheme(url: str) -> str | None:
         return None
 
 
+def why_host_not_plain(url: str) -> str | None:
+    """Why the host of an address a server names cannot be trusted as it is written, as a
+    phrase, or ``None`` when it can (0.42.1; the check itself is 0.42.0's, in
+    :func:`why_not_follow`). The host or port has a percent sign or a character outside
+    ASCII. The rules here compare host strings and decode nothing, and an HTTP or WebSocket
+    client may decode ``%2e`` to a dot or convert a name outside ASCII before it connects, so
+    what was compared would not be what is dialed. Such a host is refused and never decoded.
+
+    One function, asked by both rules that decide where a credential may go on a server's
+    word: :func:`why_not_follow` (the player's bearer) and
+    ``crowdypy.domains.exec.exec_gateway_refusal`` (a hub connect token). CrowdyCPP's
+    ``whyHostNotPlain``. A URL that does not parse has no host to judge and answers
+    ``None``: both callers refuse it before they ask."""
+    try:
+        authority = urlsplit(url).netloc
+    except ValueError:
+        return None
+    if "%" in authority or not authority.isascii():
+        return "its host has a percent sign or a character outside ASCII"
+    return None
+
+
 def why_not_follow(current: str, candidate: str) -> str | None:
     """Why a client on ``current`` may not follow a server-named ``candidate``, as a phrase
     for a log, or ``None`` when it may (0.42.0). The one rule for every path that follows an
@@ -175,8 +198,9 @@ def why_not_follow(current: str, candidate: str) -> str | None:
         return "it carries credentials"
     if _NOT_IN_A_URL.search(candidate):
         return "it has a character no address has"
-    if "%" in authority or not authority.isascii():
-        return "its host has a percent sign or a character outside ASCII"
+    not_plain = why_host_not_plain(candidate)
+    if not_plain is not None:
+        return not_plain
     if not same_estate_hosts(current_host, candidate_host):
         if is_ip_literal(current_host) or is_ip_literal(candidate_host):
             return "it is another host, and an IP address is followed only to itself"
