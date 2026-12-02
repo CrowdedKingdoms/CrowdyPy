@@ -31,7 +31,7 @@ from urllib.parse import quote
 import msgspec
 
 from crowdypy.domains.exec import (
-    PASS_INVALID_PREFIX,
+    EXEC_PASS_INVALID,
     CrowdyExecError,
     ExecEndpoint,
     ExecStatus,
@@ -142,7 +142,7 @@ class ExecVouchReply:
         """The pass was not taken (``Denied``, text starting ``PASS_INVALID: ``): it expired,
         or it is for another player, another app or another organization, or it is no pass.
         Showing it again is refused again: get the player's current one."""
-        return self.status == "Denied" and self.message.startswith(PASS_INVALID_PREFIX)
+        return self.status == "Denied" and self.message.startswith(f"{EXEC_PASS_INVALID}: ")
 
     @property
     def error(self) -> CrowdyExecError | None:

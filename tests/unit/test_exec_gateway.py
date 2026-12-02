@@ -15,8 +15,8 @@ import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
 from crowdypy.domains.exec import (
-    PASS_INVALID_PREFIX,
-    PASS_REQUIRED_PREFIX,
+    EXEC_PASS_INVALID,
+    EXEC_PASS_REQUIRED,
     CrowdyExecError,
     ExecEndpoint,
 )
@@ -348,7 +348,7 @@ def test_the_fixtures_pass_refusals_are_read_by_their_prefix() -> None:
     assert error.pass_invalid()
     assert not error.pass_required()
     # The prefix and the status together: another status, or the words elsewhere, is neither.
-    assert (PASS_REQUIRED_PREFIX, PASS_INVALID_PREFIX) == ("PASS_REQUIRED: ", "PASS_INVALID: ")
+    assert (EXEC_PASS_REQUIRED, EXEC_PASS_INVALID) == ("PASS_REQUIRED", "PASS_INVALID")
     for other in (
         CrowdyExecError("AppError", "PASS_REQUIRED: a handler's own words"),
         CrowdyExecError("Denied", "no PASS_REQUIRED: here"),

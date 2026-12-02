@@ -49,6 +49,13 @@ _LAZY: dict[str, str] = {
     "AsyncExecConnection": "crowdypy.exec_gateway",
     "ExecConnection": "crowdypy.exec_gateway",
     "EXEC_CLOSE_ACCESS_ENDED": "crowdypy.exec_gateway",
+    # the player pass (ck-exec 0.27.0, Application API v2.96.0)
+    "EXEC_PASS_MAX_BYTES": "crowdypy.exec_gateway",
+    "ExecVouchReply": "crowdypy.exec_gateway",
+    "EXEC_PASS_REQUIRED": "crowdypy.domains.exec",
+    "EXEC_PASS_INVALID": "crowdypy.domains.exec",
+    "ExecCallAsPolicy": "crowdypy.domains.exec",
+    "PlayerPass": "crowdypy.domains.portal",
     # errors
     "ACCESS_NOT_GRANTED_CODE": "crowdypy.errors",
     "ACCOUNT_BLOCKED_CODE": "crowdypy.errors",
@@ -70,6 +77,7 @@ _LAZY: dict[str, str] = {
     "MINECRAFT_VERIFICATION_UNAVAILABLE_CODE": "crowdypy.errors",
     "ORG_LEGAL_ACCEPTANCE_REQUIRED_CODE": "crowdypy.errors",
     "ORG_TOKEN_REQUIRED_CODE": "crowdypy.errors",
+    "APP_TOKEN_REQUIRED_CODE": "crowdypy.errors",
     "FLEET_SESSION_LIMIT_CODE": "crowdypy.errors",
     "NOT_FOUND_CODE": "crowdypy.errors",
     "PLATFORM_BUSY_CODE": "crowdypy.errors",
@@ -120,6 +128,7 @@ _LAZY: dict[str, str] = {
     "minecraft_verification_unavailable_of": "crowdypy.errors",
     "org_legal_acceptance_required_of": "crowdypy.errors",
     "org_token_required_of": "crowdypy.errors",
+    "app_token_required_of": "crowdypy.errors",
     "fleet_session_limit_of": "crowdypy.errors",
     "fleet_session_not_found_of": "crowdypy.errors",
     "platform_busy_of": "crowdypy.errors",
@@ -401,10 +410,19 @@ if TYPE_CHECKING:
         DiscoveryDomain as DiscoveryDomain,
     )
     from crowdypy.domains.exec import (
+        EXEC_PASS_INVALID as EXEC_PASS_INVALID,
+    )
+    from crowdypy.domains.exec import (
+        EXEC_PASS_REQUIRED as EXEC_PASS_REQUIRED,
+    )
+    from crowdypy.domains.exec import (
         CrowdyExecError as CrowdyExecError,
     )
     from crowdypy.domains.exec import (
         ExecAPI as ExecAPI,
+    )
+    from crowdypy.domains.exec import (
+        ExecCallAsPolicy as ExecCallAsPolicy,
     )
     from crowdypy.domains.fleet_sessions import (
         FleetServer as FleetServer,
@@ -475,6 +493,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.portal import (
         MinecraftChallenge as MinecraftChallenge,
+    )
+    from crowdypy.domains.portal import (
+        PlayerPass as PlayerPass,
     )
     from crowdypy.domains.portal import (
         PortalAPI as PortalAPI,
@@ -562,6 +583,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.errors import (
         APP_PAUSED_CODE as APP_PAUSED_CODE,
+    )
+    from crowdypy.errors import (
+        APP_TOKEN_REQUIRED_CODE as APP_TOKEN_REQUIRED_CODE,
     )
     from crowdypy.errors import (
         APP_UNAVAILABLE_CODE as APP_UNAVAILABLE_CODE,
@@ -723,6 +747,9 @@ if TYPE_CHECKING:
         app_paused_of as app_paused_of,
     )
     from crowdypy.errors import (
+        app_token_required_of as app_token_required_of,
+    )
+    from crowdypy.errors import (
         assertion_rejected_of as assertion_rejected_of,
     )
     from crowdypy.errors import (
@@ -793,10 +820,16 @@ if TYPE_CHECKING:
         EXEC_CLOSE_ACCESS_ENDED as EXEC_CLOSE_ACCESS_ENDED,
     )
     from crowdypy.exec_gateway import (
+        EXEC_PASS_MAX_BYTES as EXEC_PASS_MAX_BYTES,
+    )
+    from crowdypy.exec_gateway import (
         AsyncExecConnection as AsyncExecConnection,
     )
     from crowdypy.exec_gateway import (
         ExecConnection as ExecConnection,
+    )
+    from crowdypy.exec_gateway import (
+        ExecVouchReply as ExecVouchReply,
     )
     from crowdypy.fleet import (
         AsyncFleetSession as AsyncFleetSession,

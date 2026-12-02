@@ -42,7 +42,7 @@ from crowdypy.errors import (
 )
 from crowdypy.estate import same_estate_hosts, why_host_not_plain
 from crowdypy.utils import bigint, decode_base64, encode_base64
-from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
+from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCallAsPolicy, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
 
 if TYPE_CHECKING:
     from crowdypy.exec_gateway import ExecConnection
@@ -50,14 +50,15 @@ if TYPE_CHECKING:
 __all__ = [
     "EXEC_CLIENT_ABI_IMPORTS",
     "EXEC_CLIENT_ABI_VERSION",
+    "EXEC_PASS_INVALID",
+    "EXEC_PASS_REQUIRED",
     "EXEC_STATUSES",
-    "PASS_INVALID_PREFIX",
-    "PASS_REQUIRED_PREFIX",
     "CrowdyExecError",
     "ExecAPI",
     "ExecAppStatus",
     "ExecBuild",
     "ExecBuildArtifact",
+    "ExecCallAsPolicy",
     "ExecCrate",
     "ExecDeployResult",
     "ExecEndpoint",
@@ -155,10 +156,12 @@ def is_name_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(name, str) for name in value)
 
 
-#: How a ``Denied`` reply's text starts when a call for a player needs the player's pass.
-PASS_REQUIRED_PREFIX: Final = "PASS_REQUIRED: "
-#: How a ``Denied`` reply's text starts when a pass that was shown was not taken.
-PASS_INVALID_PREFIX: Final = "PASS_INVALID: "
+#: How a ``Denied`` reply's text starts, before ``": "``, when a call for a player needs the
+#: player's pass.
+EXEC_PASS_REQUIRED: Final = "PASS_REQUIRED"
+#: How a ``Denied`` reply's text starts, before ``": "``, when a pass that was shown was not
+#: taken.
+EXEC_PASS_INVALID: Final = "PASS_INVALID"
 
 
 def _retry_in_ms(digits: str) -> int:
@@ -167,6 +170,8 @@ def _retry_in_ms(digits: str) -> int:
     if len(digits) > 12:
         return MAX_RETRY_AFTER_WAIT_MS
     return int(retry_wait_ms(int(digits)))
+
+
 
 
 
@@ -572,6 +577,43 @@ class ExecAPI(Domain):
         ``view_compute_diagnostics`` on the organization."""
         payload = self._request(ops.ORG_COMPUTE_CEILING, {"orgId": bigint(org_id)})
         return msgspec.convert(payload, OrgComputeCeiling)
+
+    def call_as_policy(self, app_id: str | int) -> ExecCallAsPolicy:
+        """Whether a hub call the organization's game server makes for a player
+        (``call_as``) needs that player's pass (``execCallAsPolicy``; 0.43.0, Application
+        API v2.96.0). ``requires_pass`` is false for an app that has not chosen, and for an
+        app with no hubs deployed. Requires ``manage_apps`` on the app, with a person's
+        session: an org token and an app token are refused."""
+        payload = self._request(ops.EXEC_CALL_AS_POLICY, {"appId": bigint(app_id)})
+        return msgspec.convert(payload, ExecCallAsPolicy)
+
+    def set_call_as_policy(self, app_id: str | int, requires_pass: bool) -> ExecCallAsPolicy:
+        """Choose whether a call-as needs the player's pass (``setExecCallAsPolicy``; 0.43.0,
+        Application API v2.96.0). By default the hubs take the game server's word for the
+        player a call names. With ``requires_pass`` true a ``call_as`` is refused
+        (``CrowdyExecError.pass_required()``) unless the server has shown that player's pass
+        on its connection (``vouch``). Use it when people play the app with their own
+        Crowded Kingdoms accounts, so that holding the organization's org token is not
+        enough to act for them in the app's hubs.
+
+        **Turn it on after your servers vouch:** from then on a call for a player without a
+        pass is refused. The change reaches the hubs within about a minute and needs no
+        deploy. Requires ``manage_apps`` on the app, with a person's session: an org token
+        and an app token are refused, so a server's credential cannot switch the
+        requirement off.
+
+        Raises :class:`crowdypy.errors.CrowdyGraphQLError` with ``NOT_FOUND`` for an app with
+        no hubs deployed, and ``FEATURE_DISABLED`` when ``requires_pass`` is true and the hub
+        servers of the tier do not check passes yet (nothing is changed; false always
+        works). :class:`TypeError` before any request for a ``requires_pass`` that is not a
+        ``bool``: a value that only reads as true must not switch the requirement on."""
+        if not isinstance(requires_pass, bool):
+            raise TypeError("requires_pass is True or False")
+        payload = self._request(
+            ops.SET_EXEC_CALL_AS_POLICY,
+            {"input": {"appId": bigint(app_id), "requiresPass": requires_pass}},
+        )
+        return msgspec.convert(payload, ExecCallAsPolicy)
 
     def activate_version(self, app_id: str | int, version: int) -> ExecAppStatus:
         """Make an earlier version active again, a rollback.

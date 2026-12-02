@@ -47,6 +47,7 @@ __all__ = [
     "MemoryPkceStore",
     "MinecraftChallenge",
     "PkceStore",
+    "PlayerPass",
     "PortalAPI",
     "PortalConsentRequiredError",
     "default_hosted_sign_in_url",
@@ -75,7 +76,7 @@ class AppRuntimeGate(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
 
 
 class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
-    """A gameplay token and where to use it. Its repr never shows the token."""
+    """A gameplay token and where to use it. Its repr never shows the token or the pass."""
 
     token: str
     game_token_id: str
@@ -96,6 +97,15 @@ class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True
     launch_url: str | None = None
     #: Set on a refresh that named its current server and was installed there.
     authorized_server: AuthorizedServer | None = None
+    #: A player pass for this token's user and app (0.43.0, Application API v2.96.0): a
+    #: signed statement from Crowded Kingdoms that this player is signed in to this app. The
+    #: organization's game server shows it on its hub connection (``vouch``), and an app
+    #: that requires a pass then takes the hub calls the server makes for the player. It
+    #: expires when the token does, and each refresh answers a new one. It signs nobody in
+    #: and opens no connection. Keep it on your servers, and out of your logs. ``None`` when
+    #: hubs are not set up on the tier, and for an answer you were given that did not
+    #: select it.
+    player_pass: str | None = None
     #: The app's runtime gate when the token was minted. A paused app still mints, so check
     #: :func:`crowdypy.is_app_paused` before entering the world. ``None`` when the server
     #: could not read it.
@@ -107,6 +117,20 @@ class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True
             f"expires_at={self.expires_at!r}, application_api_url={self.application_api_url!r}, "
             "token=<redacted>)"
         )
+
+
+class PlayerPass(msgspec.Struct, frozen=True, kw_only=True):
+    """:meth:`PortalAPI.player_pass`'s answer: a player pass and when it expires. Its repr
+    never shows the pass."""
+
+    #: The pass, for ``vouch`` on the server's hub connection. Keep it on your servers, and
+    #: out of your logs. ``pass`` is a Python keyword, so the attribute is ``pass_``.
+    pass_: str = msgspec.field(name="pass")
+    #: ISO-8601 UTC: the expiry of the app token the call was made with.
+    expires_at: str = msgspec.field(name="expiresAt")
+
+    def __repr__(self) -> str:
+        return f"PlayerPass(expires_at={self.expires_at!r}, pass_=<redacted>)"
 
 
 class CurrentServer(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -254,7 +278,7 @@ def is_email_confirmation_required_error(error: object) -> bool:
 _APP_TOKEN_FIELDS = (
     "token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl "
     "gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl "
-    "runtimeGate { status reason }"
+    "playerPass runtimeGate { status reason }"
 )
 
 MINT_APP_TOKEN = inline_operation(
@@ -301,6 +325,12 @@ EXCHANGE_MANAGED_PLAYER_ASSERTION = inline_operation(
     "exchangeManagedPlayerAssertion",
     "mutation ExchangeManagedPlayerAssertion($input: ExchangeManagedPlayerAssertionInput!) { "
     "exchangeManagedPlayerAssertion(input: $input) { " + _APP_TOKEN_FIELDS + " } }",
+)
+PLAYER_PASS = inline_operation(
+    "PlayerPass",
+    "query",
+    "playerPass",
+    "query PlayerPass { playerPass { pass expiresAt } }",
 )
 MINECRAFT_CHALLENGE = inline_operation(
     "MinecraftChallenge",
@@ -370,6 +400,7 @@ INLINE_OPERATIONS = (
     REFRESH_APP_TOKEN,
     REFRESH_APP_TOKEN_ON_SERVER,
     EXCHANGE_MANAGED_PLAYER_ASSERTION,
+    PLAYER_PASS,
     MINECRAFT_CHALLENGE,
     SIGN_IN_WITH_MINECRAFT,
     PORTAL_CONSENT,
@@ -674,6 +705,22 @@ class PortalAPI(Domain):
         if self._on_refresh is not None:
             self._on_refresh(token)
         return token
+
+    async def player_pass(self) -> PlayerPass:
+        """A player pass for the app token this client holds (``playerPass``; 0.43.0,
+        Application API v2.96.0): for that token's player and app, expiring when the token
+        does. For a game server that was given a player's token without the answer the
+        token came in. Every call that answers an app token already answers a pass with it
+        (:attr:`AppTokenResponse.player_pass`), so a server that keeps those answers does
+        not need this. The server shows the pass on its hub connection with ``vouch``.
+
+        **The bearer is the player's app token.** The SDK sends whatever token the client
+        holds and lets the Application API refuse another kind: a session token is refused
+        ``APP_TOKEN_REQUIRED`` (:func:`crowdypy.errors.app_token_required_of`) and an org
+        token ``ORG_TOKEN_NOT_ALLOWED``. An org token is what a pass is proof against, so it
+        cannot ask for one. A player whose access to the app has ended is refused with the
+        reason, as at sign-in. Read-only: it stores nothing on this client."""
+        return msgspec.convert(await self._request(PLAYER_PASS), PlayerPass)
 
     async def get_consent(self, app_id: str | int) -> dict[str, Any]:
         result: dict[str, Any] = await self._request(PORTAL_CONSENT, {"appId": bigint(app_id)})
