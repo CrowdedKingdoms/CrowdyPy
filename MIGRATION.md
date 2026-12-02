@@ -5,7 +5,8 @@ new minor may change the API. Read the section for every minor you skip.
 
 ## 0.42.0
 
-Syncs CrowdyJS 18.42.0's schema and operations. It follows Application API v2.95.0 and v2.95.1.
+Vendors CrowdyCPP 0.96.0 and syncs CrowdyJS 18.42.0's schema and operations. It follows Application API v2.95.0
+and v2.95.1. CrowdyCPP 0.96.0 changes nothing in the realtime connection, the world session, or the fleet session.
 
 **One change needs a server release:** `managed_players.settings` now selects `fleetSessionsOpen`, so it needs
 Application API v2.95.0. An older API refuses it with a GraphQL validation error. The new calls
@@ -25,7 +26,7 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   follows the address a refresh's answer names: read "The client's requests follow the address a refresh's
   answer names" below.
 
-**Seven things behave differently with no change to your code:**
+**Eight things behave differently with no change to your code:**
 
 - **A refresh whose answer is lost is sent again.** From Application API v2.95.0, the old app token stays valid
   for one minute after a refresh, or until its own expiry if that is sooner, and a refresh sent again with it
@@ -80,6 +81,11 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   refusal code, an HTTP status, or an answer that names no server. Wait `retry_wait_ms(failure.retry_after_ms)`
   before you call `connect()` again, and call it from one place. Only an assignment that got no answer
   re-discovers and asks once more. A `WRONG_DATACENTER` answer is still followed inside the request.
+- **A request waits 5 seconds for a connection, where it waited as long as for its answer.** `connect_timeout`
+  is apart from `timeout`: an address where nothing answers now fails as a `CrowdyTimeoutError` after 5 seconds,
+  counts as a request that got no answer, and three of them start the re-discovery. A request that connected
+  still waits `timeout` for its answer. The error's `timeout_ms` says which wait ended. Pass `connect_timeout=0`
+  for the old behaviour.
 - **An address a server names is followed only where the token stays safe.** A `WRONG_DATACENTER` answer, a
   re-discovery's answer, the fall back to the shared origin, and a refresh's answer all move the client through
   one rule, `may_follow(current, candidate)`. Two parts of it are new. A client on `https` or `wss` no longer
@@ -87,7 +93,10 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   followed, for local development. And two different IP addresses are never one estate: until 0.42.0,
   `1.2.3.4` and `5.6.3.4` passed as one, because their last two labels match. `is_same_estate` answers by the
   same IP rule now, and so does the check on a hub gateway (`exec_gateway_refusal`), which already had it. An
-  address with userinfo, a backslash, a blank, or a control character in it is refused too. An address that
+  address with userinfo, a backslash, a blank, or a control character in it is refused too, and so is one whose
+  host or port has a percent sign or a character outside ASCII: the rule compares the host as it is written and
+  decodes nothing. A host with a trailing dot matches only itself. A move's two addresses, for requests and for
+  the WebSocket, are asked about together, and the move is refused whole when either fails. An address that
   fails the rule is logged once and not followed, and the client stays where it is. If your local stack names
   its instances by IP address, a move between two of them is now refused: name them by host name, or use one
   address with different ports.
@@ -121,8 +130,7 @@ What is new:
   `False` for a session another org token opened. With an admin's session that holds `manage_players` it ends any
   session of the organization in that app, whichever org token opened it. With a session as the bearer, `list`
   and `close` also run where Python is in a browser page. With an org token they refuse to run there, as before.
-  Code that builds `FleetSessionsAPI` itself passes a second argument that reads the bearer
-  (`FleetSessionsAPI(graphql, client.get_token)`), or `list` and `close` run only on a server.
+  The two calls read the bearer from the transport that sends the request (`AsyncGraphQLClient.bearer()`).
 - **`client.managed_players.settings(org_id)`** reports `fleetSessionsOpen`: the number of fleet sessions the
   organization holds now, over all its apps, beside `maxFleetSessions`.
 - **`client.voxels.count(selection)`** counts an app's recorded voxel edits (`voxelUpdateCount`). It answers
@@ -146,9 +154,14 @@ What is new:
   `RediscoverResult`: `moved`, the `endpoint` now in use, `on_shared_origin`, and `nowhere_else` (the client asked
   and had nowhere else to go). `client.rediscover_endpoint(app_id)` works as before and returns whether the
   client moved: an answer that names the address in use is no move. Both share the remembered addresses.
-- **`client.follow_refresh_answer(answer)`** points the client's requests at the address a refresh's answer
+- **`client.follow_refresh_address(answer)`** points the client's requests at the address a refresh's answer
   names, and returns whether they moved. The SDK calls it after every refresh it makes. Call it with the answer of
-  a refresh your own code made.
+  a refresh your own code made. A client built with `follow_refresh_address=False` does not call it by itself: a
+  refresh then installs its token and moves nothing, and a call of your own still follows.
+- **`AsyncCrowdyClient(connect_timeout=...)`** is how long a request waits for a connection, apart from
+  `timeout`: 5 seconds when you leave it out, never longer than `timeout`, and 0 for none of its own. See "A
+  request waits 5 seconds for a connection" above. `AsyncGraphQLClient` takes it too, and so does
+  `create_bootstrap_rediscover`.
 - **`AsyncCrowdyClient(app_id=...)` and `client.active_app_id()`**: the app a client plays when it holds no app
   token that says, which is what re-discovery asks about.
 - **`AsyncGraphQLClient.set_unreachable_handler(handler, after_failures=3)`** is what the client uses to count
@@ -159,13 +172,15 @@ What is new:
   called with every refresh's answer.
 - **`may_follow(current, candidate)` and `why_not_follow(current, candidate)`** (`crowdypy.estate`) are the rule
   every move asks: the first returns whether a client on `current` may follow `candidate`, and the second
-  returns the reason it may not as a phrase, or `None`. CrowdyJS has the same rule as `mayFollow` and
-  `whyNotFollow`.
+  returns the reason it may not as a phrase, or `None`. `crowdypy.estate.why_not_move(current, http_url,
+  ws_url)` asks it about a move's two addresses together. CrowdyJS and CrowdyCPP have the same rule as
+  `mayFollow` and `whyNotFollow`.
+- **`AsyncGraphQLClient.bearer()`** returns the token the next request will carry, or `None`.
 
 New names on the package: `FleetSessionListing`, `VoxelUpdatesDeletion`, `VOXEL_UPDATES_DELETE_MAX_CALLS`,
-`RediscoverResult`, `UnreachableAddresses`, `UnreachableEndpoint`, `may_follow`, and `why_not_follow`, and in
-`crowdypy.inputs` the generated
-`VoxelUpdateSelectionInput` and `DeleteVoxelUpdatesInput`.
+`RediscoverResult`, `UnreachableAddresses`, `UnreachableEndpoint`, `address_key`, `UNREACHABLE_ADDRESSES_MAX`,
+`UNREACHABLE_ADDRESS_FORGET_MS`, `REDISCOVER_PROBE_TIMEOUT_MS`, `may_follow`, and `why_not_follow`, and in
+`crowdypy.inputs` the generated `VoxelUpdateSelectionInput` and `DeleteVoxelUpdatesInput`.
 
 ## 0.41.0
 

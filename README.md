@@ -11,7 +11,7 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
-**v0.42.0: open fleet sessions are listed, recorded voxel edits are counted and removed, and a game client stays on an address that answers.** `fleet_sessions.list(org_id)` lists an organization's open fleet sessions, an admin of the organization closes any of them with `fleet_sessions.close`, and `managed_players.settings` reports `fleetSessionsOpen`. `voxels.count` counts an app's recorded voxel edits, and `voxels.delete` and `voxels.delete_until_complete` remove them; a removal is a dry run unless the input says `dryRun` false. `portal.refresh` sends a refresh again when no answer came, and the client's requests follow the address a refresh's answer names. A client built with `discovery_url` re-discovers after three requests in a row got no answer, and follows no answer onto an address it could not reach (`client.rediscover_away_from`). Needs Application API v2.95.0; the address in a refresh's answer is meant for v2.95.1 and later. Schema at CrowdyJS 18.42.0. See [A game client stays on an address that answers](#a-game-client-stays-on-an-address-that-answers) and [MIGRATION.md](MIGRATION.md).
+**v0.42.0: open fleet sessions are listed, recorded voxel edits are counted and removed, and a game client stays on an address that answers.** `fleet_sessions.list(org_id)` lists an organization's open fleet sessions, an admin of the organization closes any of them with `fleet_sessions.close`, and `managed_players.settings` reports `fleetSessionsOpen`. `voxels.count` counts an app's recorded voxel edits, and `voxels.delete` and `voxels.delete_until_complete` remove them; a removal is a dry run unless the input says `dryRun` false. `portal.refresh` sends a refresh again when no answer came, and the client's requests follow the address a refresh's answer names. A client built with `discovery_url` re-discovers after three requests in a row got no answer, and follows no answer onto an address it could not reach (`client.rediscover_away_from`). Needs Application API v2.95.0; the address in a refresh's answer is meant for v2.95.1 and later. Vendors CrowdyCPP 0.96.0; schema at CrowdyJS 18.42.0. See [A game client stays on an address that answers](#a-game-client-stays-on-an-address-that-answers) and [MIGRATION.md](MIGRATION.md).
 
 **v0.41.0: a refused keepalive is reported once, and a wait on a server's hint ends in 30 seconds.** From realtime servers v0.51.0, the server refuses a keepalive where the player has no `access`; the connection, the world session, and the fleet session report the refusal once (`not_present`) and say when the report ends. `connection.last_assignment_failure()` and `ExecConnection.last_connect_failure()` keep the Application API's refusal code and its `retry_after_ms`. A fleet session's table has a limit (`table_limit`, `table_full`), its silence timeout goes down to 3,000 ms, and `refresh_input()` names an IPv4 or an IPv6 server. From Application API v2.90.0, every app-token answer has `user_id`, and `managed_players.delete_many` deletes up to 100 players in one call. Vendors CrowdyCPP 0.95.0; schema at CrowdyJS 18.41.0. See [MIGRATION.md](MIGRATION.md).
 
@@ -301,8 +301,11 @@ refresh, the next request goes to the address the answer names.
 - **Nothing moves** for an answer with no address, for the address in use, for an address
   the client could not reach in the last 5 minutes, and for an address the client may not
   follow (below).
-- **A refresh your own code makes** is followed with `client.follow_refresh_answer(answer)`,
+- **A refresh your own code makes** is followed with `client.follow_refresh_address(answer)`,
   which takes the answer as the API sent it and returns whether the client moved.
+- **A client built with `follow_refresh_address=False` stays on the endpoint it was built
+  with.** A refresh then installs its token and moves nothing. A call of your own to
+  `client.follow_refresh_address(answer)` still follows.
 - **Before v2.95.1** a refresh's answer names another instance most of the time, and the
   client follows that too. Its requests are answered the same way there.
 
@@ -326,6 +329,11 @@ connection for this.
   then go through the shared origin until something moves it again: a `WRONG_DATACENTER`
   answer, a refresh's answer, or another re-discovery.
 - **The question waits 10 seconds at most,** or the client's `timeout` when that is shorter.
+- **Connecting waits 5 seconds** (`connect_timeout`), apart from the 60 seconds a request
+  waits for its answer. An address where nothing answers fails as a `CrowdyTimeoutError`
+  after 5 seconds and counts as a request that got no answer, so three of them take the
+  client away in seconds. `connect_timeout` is never longer than `timeout`, and 0 sets none
+  of its own.
 
 `client.rediscover_away_from(app_id, unreachable)` is the same call for your own evidence.
 `unreachable` are URLs or hosts you failed to reach, and the address in use counts as one of
@@ -348,7 +356,9 @@ if result.nowhere_else:
 
 A `WRONG_DATACENTER` answer, a re-discovery's answer, the fall back to the shared origin,
 and a refresh's answer each name an address, and the client's token follows a move. So every
-one of them asks one rule, `crowdypy.may_follow(current, candidate)`, before it moves:
+one of them asks one rule, `crowdypy.may_follow(current, candidate)`, before it moves. A move
+names an address for requests and, sometimes, one for the WebSocket: the rule is asked
+about both, and the move is refused whole when either fails.
 
 - **The estate rule.** The address is on the site the client is on: the same host, or the
   same last two DNS labels.
@@ -356,11 +366,16 @@ one of them asks one rule, `crowdypy.may_follow(current, candidate)`, before it 
   moves only to the same host.
 - **The scheme rule.** A client on `https` or `wss` moves only to `https` or `wss`. A client
   on `http` moves to `http` too, which is how local development works.
+- **The host rule.** The address's host is written in plain ASCII with no percent sign. The
+  rule compares the host as it is written and decodes nothing, so a host that an HTTP
+  client could read as another name is refused. An address with userinfo, a backslash, a
+  blank, or a control character in it is refused too.
 
 An address that fails the rule is not followed. The client logs it once, stays where it is,
 and its requests go on. `crowdypy.why_not_follow(current, candidate)` returns the reason as a
 phrase, or `None`. The hub gateway that `client.exec.connect` dials passes the same estate
-and IP rules.
+and IP rules. Every request the SDK makes verifies the server's certificate and its name:
+nothing in it turns that off.
 
 `client.rediscover_endpoint(app_id)` works as before and returns whether the client moved.
 An answer that names the address in use is no move for it. Both calls share the remembered
@@ -643,10 +658,9 @@ for listed in await client.fleet_sessions.list(org_id):
   and closes any of them.
 - **`list(org_id, app_id=...)`** keeps the sessions in one app.
 - **With an org token, `list` and `close` run on a server,** as `open` and `refresh` do. With
-  an admin's session they also run where Python is in a browser page. Code that builds
-  `FleetSessionsAPI` itself passes a second argument that reads the bearer
-  (`FleetSessionsAPI(graphql, client.get_token)`), or `list` and `close` run only on a
-  server.
+  an admin's session they also run where Python is in a browser page. The two calls read
+  the bearer from the transport that sends the request (`AsyncGraphQLClient.bearer()`), so
+  the check and the request cannot disagree.
 
 ### Carrying a player takes one message and proof of the player's token
 
