@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "crowdypy"
-version = "0.41.0"
+version = "0.42.1"
 description = "Official Python SDK for Crowded Kingdoms: typed GraphQL clients and a native UDP replication core"
 readme = "README.md"
 license = "MIT AND Apache-2.0"
@@ -119,20 +119,20 @@ environment = { OPENSSL_ROOT_DIR = "C:/vcpkg/installed/x64-windows-static-md" }
 # --------------------------------------------------------------------------------------
 
 [tool.crowdypy.crowdyjs]
-version = "18.41.0"
-commit = "bdc9ee624c152e6c66b092397c99cace51f69ec2"
+version = "18.42.0"
+commit = "32dbad7a4c0259009de9ce30c02aaf1d3f521cb4"
 
 [tool.crowdypy.crowdycpp]
-version = "0.95.0"
-tag = "prod/v0.95.0"
-commit = "9acdf611f85c7d586ae2fd6ba9ff903ec0b98acd"
-tree-sha256 = "a71a1cd7d62a598231cdc9db7aaf25843d03557099ac4454ea1ba31ce8e39d65"
+version = "0.96.1"
+tag = "test/v0.96.1"
+commit = "b3219efaf16166b59f87e2124f05b9bea908e88c"
+tree-sha256 = "2688746d8c3909e365f116aadb5e2f67672665a9fe0a07e943e1e7fc00606c0e"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
 # scripts/schema_sync.py, which records these hashes and re-derives them in CI.
 [tool.crowdypy.graphql]
-schema-sha256 = "39c28f4fac0a7a323a76cfe70cb83ce449b9e482dac81d15553e5aefd5e7df7c"
-operations-sha256 = "0bc2e3020bbf39dea63e82da704aabb96b71512f685331b98d894e781382f4ac"
+schema-sha256 = "26a506378efddb6cc737b38b7ebae1b3ea02d1be76affd79682e85271637650a"
+operations-sha256 = "27c2abd2bf2cede216617d9b736ea99269122d59ebe9149e476f87cfa26061ec"
 
 # The SDL the docs site publishes. scripts/schema_drift.py compares the snapshot against it
 # on a schedule; nothing on the per-commit path reads the network.

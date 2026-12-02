@@ -21,14 +21,16 @@ and :meth:`PortalAPI.complete_entry` exchanges the code your redirect receives.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import msgspec
 
+from crowdypy._dropped_read import got_no_answer
 from crowdypy._operation import inline_operation
-from crowdypy._sync.domains._base import Domain, omit_none
+from crowdypy._sync.domains._base import Domain, omit_none, sleep
+from crowdypy.errors import CrowdyError, CrowdyProtocolError
 from crowdypy._sync.graphql import GraphQLClient
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import SessionStore
@@ -36,6 +38,8 @@ from crowdypy.utils import bigint
 from crowdypy.domains.portal import AcceptedLegalDocument, AppAuthorizationGrant, AppRuntimeGate, AppTokenResponse, AuthorizedServer, CurrentServer, MemoryPkceStore, MinecraftChallenge, PkceStore, PortalConsentRequiredError  # one class in both clients
 
 __all__ = [
+    "APP_TOKEN_REFRESH_RESEND_WAITS_MS",
+    "APP_TOKEN_REFRESH_TIMEOUT_S",
     "AcceptedLegalDocument",
     "AppAuthorizationGrant",
     "AppRuntimeGate",
@@ -213,6 +217,16 @@ SIGN_IN_WITH_MINECRAFT = inline_operation(
 )
 #: What every org token starts with: an organization's server credential, never a device's.
 ORG_TOKEN_PREFIX = "cko_"
+#: How long :meth:`PortalAPI.refresh` waits before it sends a refresh again after one that
+#: got no answer, in milliseconds: one entry for each resend, so two resends at most.
+APP_TOKEN_REFRESH_RESEND_WAITS_MS: tuple[int, ...] = (500, 2_000)
+#: How long one send of a refresh waits for its answer, in seconds, on a client that was
+#: given no ``timeout`` of its own. A token a refresh replaced stays valid for one minute, so
+#: a send that waited the client's 60 seconds would use that minute up before the resend. At
+#: 10 seconds the three sends and their waits end within 32.5 seconds, the last one leaving
+#: 22.5 seconds after the first, and the first two fit inside the 30 seconds a realtime
+#: connection waits for its session provider. The re-discovery probe waits the same.
+APP_TOKEN_REFRESH_TIMEOUT_S = 10.0
 PORTAL_CONSENT = inline_operation(
     "PortalConsent",
     "query",
@@ -283,10 +297,15 @@ class PortalAPI(Domain):
         graphql: GraphQLClient,
         session: SessionStore,
         pkce_store: PkceStore | None = None,
+        on_refresh: Callable[[AppTokenResponse], object] | None = None,
     ) -> None:
+        """``on_refresh`` is called with every refresh's answer, after the new token is
+        held: the client gives its own, which moves its requests to the address the answer
+        names (``client.portal.refresh``)."""
         super().__init__(graphql)
         self._session = session
         self._pkce_store: PkceStore = pkce_store or MemoryPkceStore()
+        self._on_refresh = on_refresh
 
     def mint_app_token(self, app_id: str | int) -> AppTokenResponse:
         """Mint an app-scoped token on the identity client. It is NOT stored here.
@@ -484,15 +503,75 @@ class PortalAPI(Domain):
         to) the Game API also authorizes the new token on that server and answers
         ``authorized_server``: when it is set, keep the socket and sign with the new
         token; when it is ``None``, place again.
+
+        **A refresh whose answer never arrives is sent again** (0.42.0, Application API
+        v2.95.0). After a refresh the old token stays valid for one minute, or until its own
+        expiry if that is sooner, and a refresh sent again with the old token in that minute
+        answers the same new token. So when a refresh gets no answer (a network failure, a
+        timeout, or a gateway's 502, 503 or 504), this method sends it again with the token
+        it still holds, to the address the first send went to, up to twice, 0.5 and 2 seconds
+        apart, and then raises the last failure. A refusal is an answer and is never sent
+        again. If every send fails, the token on this client is unchanged: call
+        ``refresh()`` again within the minute and the answer is the same new token. After the
+        minute the old token is refused and the player signs in again. Signing out with
+        either token ends both. An Application API older than v2.95.0 ends the old token at
+        once, so there a resend after a lost answer is refused.
+
+        **Each send waits 10 seconds** (:data:`APP_TOKEN_REFRESH_TIMEOUT_S`) on a client that
+        was given no ``timeout``, so that the resends leave inside that minute. A client
+        built with a ``timeout`` of its own waits that long, as for every request.
+
+        **The client's requests follow the address the answer names** (0.42.0, for
+        Application API v2.95.1 and later). On ``client.portal`` the answer's
+        ``application_api_url`` becomes the endpoint of the client's next request when it
+        names another address than the one in use (``client.follow_refresh_address``). From
+        v2.95.1 a refresh is answered with the address of the instance that answered it while
+        that instance stays in service, so the two differ only when that instance is about
+        to be removed, or when the call went through the shared origin.
         """
-        if current_server is None:
-            payload = self._request(REFRESH_APP_TOKEN, {})
-        else:
-            payload = self._request(
-                REFRESH_APP_TOKEN_ON_SERVER, {"currentServer": _server_input(current_server)}
+        operation = REFRESH_APP_TOKEN
+        variables: dict[str, Any] = {}
+        if current_server is not None:
+            operation = REFRESH_APP_TOKEN_ON_SERVER
+            variables = {"currentServer": _server_input(current_server)}
+        # SENT AGAIN WHEN NO ANSWER CAME. Until Application API v2.95.0 the old token ended
+        # the moment the new one existed, so a refresh whose answer was lost could not be sent
+        # again: the resend was refused, and the SDK sent every mutation once. From v2.95.0
+        # the old token lives one more minute and a refresh with it answers the same new
+        # token, so a resend with the token still held is safe. Only for no answer at all
+        # (``got_no_answer``): a refusal is the API's answer. Not sent again if the session's
+        # token changed during the wait (a sign-out, another sign-in): the transport reads
+        # the bearer for each request, and the resend would refresh a token this call was
+        # never about.
+        #
+        # Every send goes to the address the first one went to, whatever moved the client
+        # meanwhile (the request path's own re-discovery can, on the third send that got no
+        # answer): the address the answer names is followed once an answer has arrived.
+        held = self._session.get_token()
+        sent_to = self._graphql.get_endpoint()
+        timeout = APP_TOKEN_REFRESH_TIMEOUT_S if self._graphql.timeout_is_default else None
+        resends = 0
+        while True:
+            try:
+                data = self._graphql.request(
+                    operation, variables, timeout=timeout, endpoint=sent_to
+                )
+                break
+            except CrowdyError as error:
+                if resends >= len(APP_TOKEN_REFRESH_RESEND_WAITS_MS) or not got_no_answer(error):
+                    raise
+                sleep(APP_TOKEN_REFRESH_RESEND_WAITS_MS[resends] / 1000)
+                if self._session.get_token() != held:
+                    raise
+            resends += 1
+        if not isinstance(data, Mapping) or "refreshAppToken" not in data:
+            raise CrowdyProtocolError(
+                f"{operation.name}: the response has no 'refreshAppToken' field"
             )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = msgspec.convert(data["refreshAppToken"], AppTokenResponse)
         self._session.set_token(token.token)
+        if self._on_refresh is not None:
+            self._on_refresh(token)
         return token
 
     def get_consent(self, app_id: str | int) -> dict[str, Any]:

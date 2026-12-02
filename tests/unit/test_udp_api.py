@@ -17,7 +17,13 @@ from crowdypy import media, wire
 from crowdypy.client import AsyncCrowdyClient
 from crowdypy.datacenter_redirect import DatacenterMove
 from crowdypy.domains.portal import AppTokenResponse
-from crowdypy.errors import ApiFailure, CrowdyReplicationError, retry_wait_ms
+from crowdypy.errors import (
+    ApiFailure,
+    CrowdyGraphQLError,
+    CrowdyReplicationError,
+    retry_wait_ms,
+)
+from crowdypy.rediscover import Endpoint
 from crowdypy.replication import ConnState
 from crowdypy.sync import CrowdyClient
 from crowdypy.wire import DecayRate, MessageType
@@ -50,6 +56,12 @@ class World:
         self.client: Any = None
         #: While set, the Application API refuses the server assignment with these extensions.
         self.refusal: dict[str, Any] | None = None
+        #: While set, the Application API refuses a refresh with these extensions.
+        self.refresh_refusal: dict[str, Any] | None = None
+        #: The address a refresh's answer names (``applicationApiUrl``).
+        self.refresh_url: str | None = None
+        #: Whether a refresh that names its server is answered as installed there.
+        self.authorize_on_server = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         body = httpx.Request("POST", "http://x", content=request.content).read()
@@ -66,11 +78,17 @@ class World:
             data = {
                 "serverWithLeastClients": {"ip4": "127.0.0.1", "ip6": None, "clientPort": self.port}
             }
+        elif name.startswith("RefreshAppToken") and self.refresh_refusal is not None:
+            error = {"message": "refused", "extensions": self.refresh_refusal}
+            return httpx.Response(200, json={"errors": [error]})
         elif name.startswith("RefreshAppToken"):
+            server = (payload.get("variables") or {}).get("currentServer")
             data = {
                 "refreshAppToken": {
                     "token": FRESH, "gameTokenId": "43", "appId": "7",
-                    "expiresAt": "2099-01-01T00:00:00Z", "authorizedServer": None,
+                    "expiresAt": "2099-01-01T00:00:00Z",
+                    "authorizedServer": server if self.authorize_on_server else None,
+                    "applicationApiUrl": self.refresh_url,
                 }
             }  # fmt: skip
         else:
@@ -211,6 +229,99 @@ async def test_a_refused_assignment_says_why_on_the_error_connect_raises(world: 
     await client.aclose()
 
 
+async def test_an_answered_refusal_is_raised_with_no_re_discovery(world: World) -> None:
+    # A refusal is an answer: the instance has not gone away. So the assignment is asked
+    # once, and the discovery origin is not asked at all, whatever the refusal's code.
+    # Whoever connects again after PLATFORM_BUSY waits ``failure.retry_after_ms`` first.
+    asked: list[str | None] = []
+
+    async def rediscover(app_id: str | None) -> Endpoint | None:
+        asked.append(app_id)
+        return Endpoint("https://ck-2.example.test", None)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(world.handle)),
+        rediscover=rediscover,
+    )
+    world.refusal = {"code": "PLATFORM_BUSY", "retryAfterMs": 60_000}
+    with pytest.raises(CrowdyReplicationError) as refused:
+        await client.udp.connect(app_token(), **OPTIONS)
+    assert refused.value.failure is not None
+    assert refused.value.failure.platform_busy()
+    assert refused.value.failure.retry_after_ms == 30_000  # the hint, 30 seconds at most
+    assert world.count("ServerWithLeastClients") == 1
+
+    for code in ("INTERNAL_SERVER_ERROR", "NO_LOCAL_BUDDY", "FORBIDDEN"):
+        world.refusal = {"code": code}
+        with pytest.raises(CrowdyReplicationError) as refused:
+            await client.udp.connect()
+        assert refused.value.failure is not None
+        assert refused.value.failure.code == code
+    assert world.count("ServerWithLeastClients") == 4
+    assert asked == []
+    assert client.graphql_endpoint == "https://ck.example.test/graphql"
+    await client.udp.disconnect()
+    await client.aclose()
+
+
+async def test_an_assignment_that_got_no_answer_re_discovers_and_asks_again(
+    world: World,
+) -> None:
+    asked: list[str | None] = []
+
+    async def rediscover(app_id: str | None) -> Endpoint | None:
+        asked.append(app_id)
+        return Endpoint("https://ck-2.example.test", None)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ck.example.test":
+            raise httpx.ConnectError("connection refused", request=request)
+        return world.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        rediscover=rediscover,
+    )
+    status = await client.udp.connect(app_token(), **OPTIONS)
+    assert status.server_client_port == world.port
+    assert asked == ["7"]
+    assert client.graphql_endpoint == "https://ck-2.example.test/graphql"
+    await client.aclose()
+
+
+async def test_an_assignment_that_ended_the_request_paths_count_asks_discovery_once(
+    world: World,
+) -> None:
+    # The request path counts unanswered requests and may move the client itself. When the
+    # assignment was the last of that count, the discovery origin has been asked already:
+    # the assignment is asked again at the new endpoint, and discovery is not asked twice.
+    asked: list[str | None] = []
+
+    async def rediscover(app_id: str | None) -> Endpoint | None:
+        asked.append(app_id)
+        return Endpoint("https://ck-2.example.test", None)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ck.example.test":
+            raise httpx.ConnectError("connection refused", request=request)
+        return world.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        rediscover=rediscover,
+        rediscover_after_failures=1,
+    )
+    status = await client.udp.connect(app_token(), **OPTIONS)
+    assert status.server_client_port == world.port
+    assert asked == ["7"]
+    assert client.graphql_endpoint == "https://ck-2.example.test/graphql"
+    assert world.count("ServerWithLeastClients") == 1  # the one that reached an instance
+    await client.aclose()
+
+
 async def test_a_datacenter_move_reassigns_the_udp_session(world: World) -> None:
     client = async_client(world)
     await client.udp.connect(app_token(), **OPTIONS)
@@ -239,6 +350,102 @@ async def test_a_gameplay_refresh_quiesces_and_resumes_the_connection(world: Wor
     sent = await asyncio.to_thread(world.recv)
     assert sent.epoch_or_token_id == 43  # signed with the fresh token's id
     await until(lambda: ConnState.CONNECTED in [e.state for e in seen])
+    await client.aclose()
+
+
+async def test_a_failed_gameplay_refresh_resumes_the_connection_under_the_token_it_had(
+    world: World,
+) -> None:
+    client = async_client(world)
+    await client.udp.connect(app_token(), **OPTIONS)
+    connection = client.udp.connection
+    assert connection is not None
+    world.refresh_refusal = {"code": "LEGAL_ACCEPTANCE_REQUIRED"}
+    with pytest.raises(CrowdyGraphQLError) as refused:
+        await client.refresh_gameplay_token()
+    assert refused.value.code == "LEGAL_ACCEPTANCE_REQUIRED"  # the refresh's own error
+    # The token is the one the client held, and the connection is live again under it.
+    assert client.get_token() == TOKEN
+    assert client.udp.connection is connection
+    assert connection.state in (ConnState.CONNECTING, ConnState.CONNECTED)
+    assert world.count("ServerWithLeastClients") == 2
+    await client.udp.send_actor_update((0, 0, 0), ME, b"x")
+    client.udp.flush_sends()
+    sent = await asyncio.to_thread(world.recv)
+    assert sent.epoch_or_token_id == 42  # signed with the token it had
+    await client.aclose()
+
+
+async def test_a_cancelled_gameplay_refresh_reconnects_nothing(world: World) -> None:
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if b"RefreshAppToken" in request.content:
+            started.set()
+            await never.wait()  # the refresh is out, and no answer comes
+        return world.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url="https://ck.example.test",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    await client.udp.connect(app_token(), **OPTIONS)
+    connection = client.udp.connection
+    assert connection is not None
+    refresh = asyncio.create_task(client.refresh_gameplay_token())
+    await started.wait()
+    refresh.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await refresh
+    # A cancellation is obeyed at once: no assignment was asked for, the connection is left
+    # closed, and the client holds the token it had.
+    assert world.count("ServerWithLeastClients") == 1
+    assert connection.state not in (ConnState.CONNECTING, ConnState.CONNECTED)
+    assert client.get_token() == TOKEN
+    # The caller opens it again under that token.
+    status = await client.udp.connect()
+    assert status.state in (ConnState.CONNECTING, ConnState.CONNECTED)
+    assert world.count("ServerWithLeastClients") == 2
+    await client.aclose()
+
+
+async def test_a_refresh_that_names_another_address_moves_requests_and_keeps_the_connection(
+    world: World,
+) -> None:
+    client = async_client(world)
+    seen: list[Any] = []
+    client.udp.subscribe({"status": seen.append})
+    status = await client.udp.connect(app_token(), **OPTIONS)
+    connection = client.udp.connection
+    assert connection is not None
+    await until(lambda: ConnState.CONNECTED in [e.state for e in seen])
+    states = len(seen)
+
+    # The connection's own refresh names the server it is on, and the answer names the
+    # address to use from now on: the instance that answered is about to be removed.
+    world.authorize_on_server = True
+    world.refresh_url = "https://ck-2.example.test"
+    refreshed = await client.portal.refresh(
+        {"ip4": status.server_ip4, "clientPort": status.server_client_port}
+    )
+    assert refreshed.authorized_server is not None
+
+    # Requests moved, with the new token.
+    assert client.graphql_endpoint == "https://ck-2.example.test/graphql"
+    assert client.get_token() == FRESH
+    # The realtime connection is the one it was: nothing closed it, nothing reassigned it,
+    # and it still sends.
+    assert client.udp.connection is connection
+    assert connection.state == ConnState.CONNECTED
+    assert world.count("ServerWithLeastClients") == 1
+    assert int(connection.stats().get("reconnects", 0)) == 0
+    await client.udp.send_actor_update((0, 0, 0), ME, b"x")
+    client.udp.flush_sends()
+    assert (await asyncio.to_thread(world.recv)).payload == b"x"
+    await asyncio.sleep(0.1)
+    assert world.count("ServerWithLeastClients") == 1
+    assert len(seen) == states, "no status change: the connection was left as it was"
     await client.aclose()
 
 

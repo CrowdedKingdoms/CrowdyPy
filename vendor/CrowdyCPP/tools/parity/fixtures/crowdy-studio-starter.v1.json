@@ -1,8 +1,8 @@
 {
   "contractVersion": "crowdy.studio-starter/1",
   "crowdyJs": {
-    "version": "18.41.0",
-    "commit": "bdc9ee624c152e6c66b092397c99cace51f69ec2"
+    "version": "18.42.0",
+    "commit": "32dbad7a4c0259009de9ce30c02aaf1d3f521cb4"
   },
   "modStarters": {
     "grid-mod": {

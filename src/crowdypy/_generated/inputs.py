@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: 39c28f4fac0a7a323a76cfe70cb83ce449b9e482dac81d15553e5aefd5e7df7c
+schema.gql sha256: 26a506378efddb6cc737b38b7ebae1b3ea02d1be76affd79682e85271637650a
 """
 
 from __future__ import annotations
@@ -517,6 +517,17 @@ class DeleteManagedPlayersInput(msgspec.Struct, kw_only=True, omit_defaults=True
     'The players of one organization to delete in one call.'
     org_id: str
     external_ids: list[str]
+
+
+class DeleteVoxelUpdatesInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'low_chunk': 'lowChunk', 'high_chunk': 'highChunk', 'from_': 'from', 'dry_run': 'dryRun'}):
+    "Which of an app's recorded voxel edits to remove. Give a box of chunks (lowChunk and highChunk), a time window (from, to), both, or everything: true for every edit of the app. A dry run by default."
+    app_id: str
+    low_chunk: ChunkCoordinatesInput | None | UnsetType = UNSET
+    high_chunk: ChunkCoordinatesInput | None | UnsetType = UNSET
+    from_: str | None | UnsetType = UNSET
+    to: str | None | UnsetType = UNSET
+    everything: bool | None | UnsetType = UNSET
+    dry_run: bool
 
 
 class ExchangeManagedPlayerAssertionInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId'}):
@@ -1070,11 +1081,12 @@ class SetCrowdyStudioProviderConsentInput(msgspec.Struct, kw_only=True, omit_def
     consented: bool
 
 
-class SetFreeTierCardRequirementInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'required_from': 'requiredFrom', 'existing_organization_grace_days': 'existingOrganizationGraceDays'}):
-    'A change to the free-tier card requirement: its start, off, or the grace for organizations created before the start.'
+class SetFreeTierCardRequirementInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'required_from': 'requiredFrom', 'existing_organization_grace_days': 'existingOrganizationGraceDays', 'new_organization_grace_days': 'newOrganizationGraceDays'}):
+    'A change to the free-tier card requirement: its start, off, the grace for organizations created before the start, or the grace every organization has from its creation.'
     required_from: str | None | UnsetType = UNSET
     off: bool | None | UnsetType = UNSET
     existing_organization_grace_days: int | None | UnsetType = UNSET
+    new_organization_grace_days: int | None | UnsetType = UNSET
     reason: str
 
 
@@ -1461,6 +1473,15 @@ class VoxelUpdateRequestInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     sequence_number: int | None | UnsetType = UNSET
 
 
+class VoxelUpdateSelectionInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'low_chunk': 'lowChunk', 'high_chunk': 'highChunk', 'from_': 'from'}):
+    "Which of an app's recorded voxel edits (the voxel_updates log) to count: every edit of the app, or only those in a box of chunks (lowChunk and highChunk), those made in a time window (from, to), or both together."
+    app_id: str
+    low_chunk: ChunkCoordinatesInput | None | UnsetType = UNSET
+    high_chunk: ChunkCoordinatesInput | None | UnsetType = UNSET
+    from_: str | None | UnsetType = UNSET
+    to: str | None | UnsetType = UNSET
+
+
 __all__ = [
     'AcceptedDocumentInput',
     'ActorFilterInput',
@@ -1524,6 +1545,7 @@ __all__ = [
     'DefineAppFeatureInput',
     'DeleteGridInput',
     'DeleteManagedPlayersInput',
+    'DeleteVoxelUpdatesInput',
     'ExchangeManagedPlayerAssertionInput',
     'ExchangePortalCodeInput',
     'ExecArtifactInput',
@@ -1635,4 +1657,5 @@ __all__ = [
     'VoxelCoordinatesInput',
     'VoxelStateInput',
     'VoxelUpdateRequestInput',
+    'VoxelUpdateSelectionInput',
 ]

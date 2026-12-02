@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: 22595915cfc02c8ccfaa01bcf3c330b42ceeeb729e939eab6881795738945cf8
-// operations sha256: eb30824b4030a900259f587fafbccbd74c092f37262db30454301712ae9bef76
+// schema.gql sha256: f089dccb9775f077541604018f59fbd83c50db2a31ecba4c7e58a31fc617eebe
+// operations sha256: b6cdeca550058b09c6174aa9e4ea0ebb553a68db4f892e2efdca3ac846194f3f
 
 #pragma once
 
@@ -6276,6 +6276,18 @@ mutation RefreshFleetSession($input: RefreshFleetSessionInput!) {
 
 mutation CloseFleetSession($input: CloseFleetSessionInput!) {
   closeFleetSession(input: $input)
+}
+
+query FleetSessions($orgId: BigInt!, $appId: BigInt) {
+  fleetSessions(orgId: $orgId, appId: $appId) {
+    gameTokenId
+    appId
+    orgTokenId
+    maxPlayers
+    openedAt
+    refreshedAt
+    expiresAt
+  }
 })gql";
 inline constexpr std::string_view kOpenFleetSessionIsolatedDocument = R"gql(mutation OpenFleetSession($input: OpenFleetSessionInput!) {
   openFleetSession(input: $input) {
@@ -6317,11 +6329,24 @@ inline constexpr std::string_view kCloseFleetSessionIsolatedDocument = R"gql(mut
   closeFleetSession(input: $input)
 })gql";
 inline constexpr std::string_view kCloseFleetSessionOperationName = "CloseFleetSession";
+inline constexpr std::string_view kFleetSessionsIsolatedDocument = R"gql(query FleetSessions($orgId: BigInt!, $appId: BigInt) {
+  fleetSessions(orgId: $orgId, appId: $appId) {
+    gameTokenId
+    appId
+    orgTokenId
+    maxPlayers
+    openedAt
+    refreshedAt
+    expiresAt
+  }
+})gql";
+inline constexpr std::string_view kFleetSessionsOperationName = "FleetSessions";
 
 inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "OpenFleetSession") return kOpenFleetSessionIsolatedDocument;
   if (operationName == "RefreshFleetSession") return kRefreshFleetSessionIsolatedDocument;
   if (operationName == "CloseFleetSession") return kCloseFleetSessionIsolatedDocument;
+  if (operationName == "FleetSessions") return kFleetSessionsIsolatedDocument;
   return {};
 }
 
@@ -7165,6 +7190,7 @@ query OrgManagedPlayerSettings($orgId: BigInt!) {
     maxSessionTtlSeconds
     fleetSessionsEnabled
     maxFleetSessions
+    fleetSessionsOpen
     maxFleetPlayers
     termsVersion
     termsUrl
@@ -7304,6 +7330,7 @@ inline constexpr std::string_view kOrgManagedPlayerSettingsIsolatedDocument = R"
     maxSessionTtlSeconds
     fleetSessionsEnabled
     maxFleetSessions
+    fleetSessionsOpen
     maxFleetPlayers
     termsVersion
     termsUrl
@@ -11286,6 +11313,25 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
 
 namespace voxels {
 
+/// voxels/DeleteVoxelUpdates.graphql
+inline constexpr std::string_view kDeleteVoxelUpdatesDocument = R"gql(mutation DeleteVoxelUpdates($input: DeleteVoxelUpdatesInput!) {
+  deleteVoxelUpdates(input: $input) {
+    dryRun
+    edits
+    chunks
+    complete
+  }
+})gql";
+inline constexpr std::string_view kDeleteVoxelUpdatesIsolatedDocument = R"gql(mutation DeleteVoxelUpdates($input: DeleteVoxelUpdatesInput!) {
+  deleteVoxelUpdates(input: $input) {
+    dryRun
+    edits
+    chunks
+    complete
+  }
+})gql";
+inline constexpr std::string_view kDeleteVoxelUpdatesOperationName = "DeleteVoxelUpdates";
+
 /// voxels/ListVoxelUpdatesByDistance.graphql
 inline constexpr std::string_view kListVoxelUpdatesByDistanceDocument = R"gql(query ListVoxelUpdatesByDistance($input: ListVoxelUpdatesByDistanceInput!) {
   listVoxelUpdatesByDistance(input: $input) {
@@ -11576,6 +11622,21 @@ inline constexpr std::string_view kUpdateVoxelIsolatedDocument = R"gql(mutation 
 })gql";
 inline constexpr std::string_view kUpdateVoxelOperationName = "UpdateVoxel";
 
+/// voxels/VoxelUpdateCount.graphql
+inline constexpr std::string_view kVoxelUpdateCountDocument = R"gql(query VoxelUpdateCount($input: VoxelUpdateSelectionInput!) {
+  voxelUpdateCount(input: $input) {
+    edits
+    chunks
+  }
+})gql";
+inline constexpr std::string_view kVoxelUpdateCountIsolatedDocument = R"gql(query VoxelUpdateCount($input: VoxelUpdateSelectionInput!) {
+  voxelUpdateCount(input: $input) {
+    edits
+    chunks
+  }
+})gql";
+inline constexpr std::string_view kVoxelUpdateCountOperationName = "VoxelUpdateCount";
+
 /// voxels/VoxelUpdateHistory.graphql
 inline constexpr std::string_view kVoxelUpdateHistoryDocument = R"gql(query VoxelUpdateHistory(
   $appId: BigInt!
@@ -11728,12 +11789,14 @@ inline constexpr std::string_view kVoxelUpdateHistoryConnectionIsolatedDocument 
 inline constexpr std::string_view kVoxelUpdateHistoryConnectionOperationName = "VoxelUpdateHistoryConnection";
 
 inline constexpr std::string_view documentFor(std::string_view operationName) {
+  if (operationName == "DeleteVoxelUpdates") return kDeleteVoxelUpdatesIsolatedDocument;
   if (operationName == "ListVoxelUpdatesByDistance") return kListVoxelUpdatesByDistanceIsolatedDocument;
   if (operationName == "ListVoxelUpdatesByDistanceCells") return kListVoxelUpdatesByDistanceCellsIsolatedDocument;
   if (operationName == "ListVoxelUpdatesByDistanceCellsTimed") return kListVoxelUpdatesByDistanceCellsTimedIsolatedDocument;
   if (operationName == "ListVoxels") return kListVoxelsIsolatedDocument;
   if (operationName == "RollbackVoxelUpdates") return kRollbackVoxelUpdatesIsolatedDocument;
   if (operationName == "UpdateVoxel") return kUpdateVoxelIsolatedDocument;
+  if (operationName == "VoxelUpdateCount") return kVoxelUpdateCountIsolatedDocument;
   if (operationName == "VoxelUpdateHistory") return kVoxelUpdateHistoryIsolatedDocument;
   if (operationName == "VoxelUpdateHistoryConnection") return kVoxelUpdateHistoryConnectionIsolatedDocument;
   return {};
