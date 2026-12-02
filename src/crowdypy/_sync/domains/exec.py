@@ -51,6 +51,8 @@ __all__ = [
     "EXEC_CLIENT_ABI_IMPORTS",
     "EXEC_CLIENT_ABI_VERSION",
     "EXEC_STATUSES",
+    "PASS_INVALID_PREFIX",
+    "PASS_REQUIRED_PREFIX",
     "CrowdyExecError",
     "ExecAPI",
     "ExecAppStatus",
@@ -151,6 +153,12 @@ def exec_mod_type(name: str) -> str:
 def is_name_list(value: object) -> TypeGuard[list[str]]:
     """A list of strings, as a capability summary's ``hostFunctions`` must be."""
     return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
+#: How a ``Denied`` reply's text starts when a call for a player needs the player's pass.
+PASS_REQUIRED_PREFIX: Final = "PASS_REQUIRED: "
+#: How a ``Denied`` reply's text starts when a pass that was shown was not taken.
+PASS_INVALID_PREFIX: Final = "PASS_INVALID: "
 
 
 def _retry_in_ms(digits: str) -> int:

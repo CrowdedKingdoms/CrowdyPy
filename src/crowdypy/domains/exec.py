@@ -49,6 +49,8 @@ __all__ = [
     "EXEC_CLIENT_ABI_IMPORTS",
     "EXEC_CLIENT_ABI_VERSION",
     "EXEC_STATUSES",
+    "PASS_INVALID_PREFIX",
+    "PASS_REQUIRED_PREFIX",
     "CrowdyExecError",
     "ExecAPI",
     "ExecAppStatus",
@@ -151,6 +153,12 @@ def is_name_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(name, str) for name in value)
 
 
+#: How a ``Denied`` reply's text starts when a call for a player needs the player's pass.
+PASS_REQUIRED_PREFIX: Final = "PASS_REQUIRED: "
+#: How a ``Denied`` reply's text starts when a pass that was shown was not taken.
+PASS_INVALID_PREFIX: Final = "PASS_INVALID: "
+
+
 def _retry_in_ms(digits: str) -> int:
     """A gateway's "retry in N ms" as the SDK waits on it. Past the ceiling the digits only
     say "longer", so a number too long to read is the ceiling."""
@@ -186,6 +194,21 @@ class CrowdyExecError(CrowdyError):
         #: never below 0 or above ``MAX_RETRY_AFTER_WAIT_MS`` (30 s), whatever the gateway's
         #: text said.
         self.retry_after_ms: int | None = _retry_in_ms(retry_in.group(1)) if retry_in else None
+        self._reason = message
+
+    def pass_required(self) -> bool:
+        """The app takes a call for a player only with the player's pass (0.43.0, ck-exec
+        0.27.0): a ``Denied`` reply whose text starts ``PASS_REQUIRED: ``. The connection has
+        no live pass for the player a ``call_as`` named. Show the player's pass with
+        ``vouch(player, pass_)``, then call again."""
+        return self.status == "Denied" and self._reason.startswith(PASS_REQUIRED_PREFIX)
+
+    def pass_invalid(self) -> bool:
+        """A pass was not taken (0.43.0, ck-exec 0.27.0): a ``Denied`` reply whose text
+        starts ``PASS_INVALID: ``. The pass expired, or it is for another player, another app
+        or another organization, or it is no pass at all. Showing the same pass again is
+        refused again: get the player's current one."""
+        return self.status == "Denied" and self._reason.startswith(PASS_INVALID_PREFIX)
 
 
 class ExecEndpoint(msgspec.Struct, rename="camel", frozen=True, kw_only=True):

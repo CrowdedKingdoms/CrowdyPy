@@ -31,6 +31,7 @@ from urllib.parse import quote
 import msgspec
 
 from crowdypy.domains.exec import (
+    PASS_INVALID_PREFIX,
     CrowdyExecError,
     ExecEndpoint,
     ExecStatus,
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EXEC_CLOSE_ACCESS_ENDED",
+    "EXEC_PASS_MAX_BYTES",
     "AsyncExecConnection",
     "ExecCall",
     "ExecCallAs",
@@ -54,6 +56,8 @@ __all__ = [
     "ExecPush",
     "ExecReply",
     "ExecSubscribe",
+    "ExecVouch",
+    "ExecVouchReply",
     "decode_exec_frame",
     "encode_exec_frame",
     "exec_player_id",
@@ -94,6 +98,57 @@ class ExecCallAs:
     key: str
     method: str
     payload: bytes = b""
+
+
+#: The most bytes of UTF-8 a pass is in a vouch frame. A longer one does not decode at the
+#: gateway, which ends the session, so the SDK refuses it before it sends.
+EXEC_PASS_MAX_BYTES = 2048
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ExecVouch:
+    """A player's pass, shown by an organization's game server (client frame ``0x06``,
+    ck-exec 0.27.0): ``rid:u32 player:u64 pass:str16``, nothing after the pass. A gateway
+    takes it only on a server connection, and a host before ck-exec 0.27.0 ends a session
+    that sends it. ``player`` is the player's user id, as in :class:`ExecCallAs`, and
+    ``pass_`` is the pass the Application API issued for that player's app token, at most
+    :data:`EXEC_PASS_MAX_BYTES` bytes. The repr never shows the pass."""
+
+    rid: int
+    player: int | str
+    pass_: str
+
+    def __repr__(self) -> str:
+        return f"ExecVouch(rid={self.rid!r}, player={self.player!r}, pass_=<redacted>)"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecVouchReply:
+    """What a gateway answered a :class:`ExecVouch` (``connection.vouch``)."""
+
+    #: ``Ok`` when the pass was taken; ``Denied`` when it was not, and whatever else the
+    #: gateway answered (``Busy`` over the connection's call limit).
+    status: ExecStatus
+    #: The gateway's text for a refusal; empty for ``Ok``. It never holds the pass.
+    message: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """The pass was taken: calls for the player pass on this connection until the pass
+        expires."""
+        return self.status == "Ok"
+
+    def pass_invalid(self) -> bool:
+        """The pass was not taken (``Denied``, text starting ``PASS_INVALID: ``): it expired,
+        or it is for another player, another app or another organization, or it is no pass.
+        Showing it again is refused again: get the player's current one."""
+        return self.status == "Denied" and self.message.startswith(PASS_INVALID_PREFIX)
+
+    @property
+    def error(self) -> CrowdyExecError | None:
+        """The refusal as the error a call would raise, with its readers (``rate_limited``,
+        ``retry_after_ms``, ``pass_invalid()``); ``None`` for ``Ok``."""
+        return None if self.ok else CrowdyExecError(self.status, self.message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,9 +213,31 @@ def exec_player_id(player: int | str) -> int:
     return value
 
 
-def encode_exec_frame(frame: ExecCall | ExecCallAs | ExecSubscribe | ExecPing) -> bytes:
+def exec_pass_bytes(pass_: str) -> bytes:
+    """A pass as a vouch frame carries it: UTF-8, from 1 to :data:`EXEC_PASS_MAX_BYTES`
+    bytes. :class:`ValueError` for anything else; the message never shows the value."""
+    if not isinstance(pass_, str) or not pass_:
+        raise ValueError("a pass is a string that is not empty")
+    data = pass_.encode("utf-8")
+    if len(data) > EXEC_PASS_MAX_BYTES:
+        raise ValueError(f"a pass is at most {EXEC_PASS_MAX_BYTES} bytes ({len(data)} given)")
+    return data
+
+
+def encode_exec_frame(
+    frame: ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing,
+) -> bytes:
     if isinstance(frame, ExecPing):
         return b"\x04" + frame.nonce.to_bytes(4, "little")
+    if isinstance(frame, ExecVouch):
+        shown = exec_pass_bytes(frame.pass_)
+        return (
+            b"\x06"
+            + frame.rid.to_bytes(4, "little")
+            + exec_player_id(frame.player).to_bytes(8, "little")
+            + len(shown).to_bytes(2, "little")
+            + shown
+        )
     node = _str(frame.node_type, 0xFF, "node type")
     key = _str(frame.key, 0xFFFF, "key")
     head = bytes([len(node)]) + node + len(key).to_bytes(2, "little") + key
@@ -311,19 +388,26 @@ def _status_error(status: int, payload: bytes) -> CrowdyExecError:
     return CrowdyExecError(exec_status(status), payload.decode("utf-8", errors="replace"))
 
 
-def _not_a_server() -> CrowdyExecError:
+def _not_a_server(what: str = "call_as") -> CrowdyExecError:
     return CrowdyExecError(
         "Denied",
-        "call_as is for an organization's game server: connect with exec.connect_as_server",
+        f"{what} is for an organization's game server: connect with exec.connect_as_server",
     )
 
 
+def _vouch_reply(status: int, payload: bytes) -> ExecVouchReply:
+    name = exec_status(status)
+    return ExecVouchReply(name, "" if name == "Ok" else payload.decode("utf-8", errors="replace"))
+
+
 def _numbered(
-    frame: ExecCall | ExecCallAs | ExecSubscribe | ExecPing, rid: int
-) -> ExecCall | ExecCallAs | ExecSubscribe | ExecPing:
+    frame: ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing, rid: int
+) -> ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing:
     """``frame`` with the request id the connection allocated."""
     if isinstance(frame, ExecPing):
         return ExecPing(rid)
+    if isinstance(frame, ExecVouch):
+        return ExecVouch(rid, frame.player, frame.pass_)
     if isinstance(frame, ExecCall):
         return ExecCall(rid, frame.node_type, frame.key, frame.method, frame.payload)
     if isinstance(frame, ExecCallAs):
@@ -590,7 +674,7 @@ class AsyncExecConnection:
 
     async def _request(
         self,
-        frame: ExecCall | ExecCallAs | ExecSubscribe | ExecPing,
+        frame: ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing,
         timeout: float | None = None,
     ) -> tuple[int, bytes, Any]:
         if self._closed:
@@ -631,9 +715,11 @@ class AsyncExecConnection:
         """Call ``method`` with raw payload bytes; returns the reply's bytes."""
         return await self._call_frame(ExecCall(0, node_type, key, method, payload), timeout)
 
-    async def _call_frame(self, frame: ExecCall | ExecCallAs, timeout: float | None) -> bytes:
-        """Send a call or call-as frame, with one retry after a lost connection or a ``Moved``
-        reply."""
+    async def _reply_to(
+        self, frame: ExecCall | ExecCallAs | ExecVouch, timeout: float | None
+    ) -> tuple[int, bytes]:
+        """Send a call, call-as or vouch frame and return the reply's status and payload,
+        with one retry after a lost connection or a ``Moved`` reply."""
         try:
             status, data, ws = await self._request(frame, timeout)
         except CrowdyExecError as exc:
@@ -643,6 +729,11 @@ class AsyncExecConnection:
         if self._reconnect_enabled and exec_status(status) == "Moved":
             await self._redial(ws)
             status, data, ws = await self._request(frame, timeout)
+        return status, data
+
+    async def _call_frame(self, frame: ExecCall | ExecCallAs, timeout: float | None) -> bytes:
+        """Send a call or call-as frame; a reply that is not ``Ok`` raises."""
+        status, data = await self._reply_to(frame, timeout)
         if exec_status(status) != "Ok":
             raise _status_error(status, data)
         return data
@@ -704,6 +795,42 @@ class AsyncExecConnection:
             player, node_type, key, method, msgspec.msgpack.encode(args), timeout=timeout
         )
         return msgspec.msgpack.decode(reply)
+
+    async def vouch(
+        self, player: int | str, pass_: str, *, timeout: float | None = None
+    ) -> ExecVouchReply:
+        """Show a player's pass on a server connection (client frame ``0x06``; 0.43.0,
+        ck-exec 0.27.0), so that calls made for that player with :meth:`call_as` pass in an
+        app that takes them only with the player's pass.
+
+        A pass is a short signed statement from the Application API: this player is signed
+        in to this app. Every answer that carries an app token carries the player's pass
+        beside it (``playerPass``, Application API v2.96.0), and it expires when that token
+        does. ``player`` is the player's user id, as :meth:`call_as` takes it, and ``pass_``
+        is that player's pass.
+
+        **The SDK never vouches by itself. Call this only where the hub servers run ck-exec
+        0.27.0 or later:** an earlier host ends a session that sends a frame it does not
+        know, and the connection then dials again.
+
+        **A pass belongs to the connection it was shown on.** Vouch again after a reconnect
+        (``on_reconnect``), and after each refresh of the player's token, which answers a
+        new pass: a later vouch for the same player replaces the earlier one. A vouch costs
+        4 calls of the connection's call limit.
+
+        Returns the gateway's reply: ``ok`` when the pass was taken, otherwise the refusal,
+        which ``pass_invalid()`` reads (``Denied``, text starting ``PASS_INVALID: ``: the
+        pass expired, or it is for another player, another app or another organization). It
+        raises :class:`CrowdyExecError` only when no reply came (not connected, a lost
+        connection, a timeout), ``Denied`` with nothing sent on a connection that is not a
+        server's, and :class:`ValueError` before anything is sent for a player that is not a
+        whole number of 64 bits or a pass that is empty or longer than
+        :data:`EXEC_PASS_MAX_BYTES` bytes. No message and no repr shows the pass."""
+        if not self._server:
+            raise _not_a_server("vouch")
+        frame = ExecVouch(0, exec_player_id(player), pass_)
+        exec_pass_bytes(pass_)
+        return _vouch_reply(*await self._reply_to(frame, timeout))
 
     async def subscribe(
         self, node_type: str, key: str, topic: str, on_push: Callable[[ExecPush], Any]
@@ -966,7 +1093,7 @@ class ExecConnection:
 
     def _request(
         self,
-        frame: ExecCall | ExecCallAs | ExecSubscribe | ExecPing,
+        frame: ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing,
         timeout: float | None = None,
     ) -> tuple[int, bytes, Any]:
         if self._closed:
@@ -1009,7 +1136,9 @@ class ExecConnection:
     ) -> bytes:
         return self._call_frame(ExecCall(0, node_type, key, method, payload), timeout)
 
-    def _call_frame(self, frame: ExecCall | ExecCallAs, timeout: float | None) -> bytes:
+    def _reply_to(
+        self, frame: ExecCall | ExecCallAs | ExecVouch, timeout: float | None
+    ) -> tuple[int, bytes]:
         try:
             status, data, ws = self._request(frame, timeout)
         except CrowdyExecError as exc:
@@ -1019,6 +1148,10 @@ class ExecConnection:
         if self._reconnect_enabled and exec_status(status) == "Moved":
             self._redial(ws)
             status, data, ws = self._request(frame, timeout)
+        return status, data
+
+    def _call_frame(self, frame: ExecCall | ExecCallAs, timeout: float | None) -> bytes:
+        status, data = self._reply_to(frame, timeout)
         if exec_status(status) != "Ok":
             raise _status_error(status, data)
         return data
@@ -1068,6 +1201,19 @@ class ExecConnection:
             player, node_type, key, method, msgspec.msgpack.encode(args), timeout=timeout
         )
         return msgspec.msgpack.decode(reply)
+
+    def vouch(
+        self, player: int | str, pass_: str, *, timeout: float | None = None
+    ) -> ExecVouchReply:
+        """Show a player's pass on a server connection; see
+        :meth:`AsyncExecConnection.vouch`. The SDK never vouches by itself: a host before
+        ck-exec 0.27.0 ends a session that sends this frame. Vouch again after a reconnect
+        and after each refresh of the player's token."""
+        if not self._server:
+            raise _not_a_server("vouch")
+        frame = ExecVouch(0, exec_player_id(player), pass_)
+        exec_pass_bytes(pass_)
+        return _vouch_reply(*self._reply_to(frame, timeout))
 
     def subscribe(
         self, node_type: str, key: str, topic: str, on_push: Callable[[ExecPush], Any]
