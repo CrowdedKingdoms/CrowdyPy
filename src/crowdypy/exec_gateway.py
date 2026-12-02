@@ -698,10 +698,13 @@ class AsyncExecConnection:
         try:
             return await asyncio.wait_for(future, wait)
         except TimeoutError:
-            self._pending.pop(rid, None)
             raise CrowdyExecError(
                 "DeadlineExceeded", f"no reply in {int(wait * 1000)} ms"
             ) from None
+        finally:
+            # A timeout and a cancelled caller both stop waiting: neither leaves its number
+            # behind for a later reply to find. A reply that arrived took the entry already.
+            self._pending.pop(rid, None)
 
     async def call_raw(
         self,
@@ -828,8 +831,10 @@ class AsyncExecConnection:
         :data:`EXEC_PASS_MAX_BYTES` bytes. No message and no repr shows the pass."""
         if not self._server:
             raise _not_a_server("vouch")
-        frame = ExecVouch(0, exec_player_id(player), pass_)
+        # Both are checked before a frame holds the pass: a refusal here leaves no object
+        # with it for a crash reporter that prints locals.
         exec_pass_bytes(pass_)
+        frame = ExecVouch(0, exec_player_id(player), pass_)
         return _vouch_reply(*await self._reply_to(frame, timeout))
 
     async def subscribe(
@@ -1211,8 +1216,10 @@ class ExecConnection:
         and after each refresh of the player's token."""
         if not self._server:
             raise _not_a_server("vouch")
-        frame = ExecVouch(0, exec_player_id(player), pass_)
+        # Both are checked before a frame holds the pass: a refusal here leaves no object
+        # with it for a crash reporter that prints locals.
         exec_pass_bytes(pass_)
+        frame = ExecVouch(0, exec_player_id(player), pass_)
         return _vouch_reply(*self._reply_to(frame, timeout))
 
     def subscribe(

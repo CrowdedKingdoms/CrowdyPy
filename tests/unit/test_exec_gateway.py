@@ -121,6 +121,9 @@ class Gateway:
         self.requires_pass = False
         #: A host before ck-exec 0.27.0: it ends a session that sends a frame it does not know.
         self.before_passes = False
+        #: A gateway that takes a pass and never answers; ``unanswered`` is set when it has one.
+        self.silent = False
+        self.unanswered = asyncio.Event()
         #: Every binary message received, as sent.
         self.frames: list[bytes] = []
 
@@ -140,6 +143,9 @@ class Gateway:
                 await ws.send(b"\x84" + message[1:5])
                 continue
             if tag == 0x06:  # vouch: rid, player, pass
+                if self.silent:
+                    self.unanswered.set()
+                    continue
                 if self.before_passes:
                     await ws.close(1002, "unknown frame")
                     return
@@ -455,6 +461,30 @@ async def test_vouch_refuses_before_it_sends_what_would_end_the_session(
         with pytest.raises(ValueError):
             await server.vouch(bad_player, bad_pass)
     assert a.frames == []
+    await server.close()
+
+
+async def test_a_vouch_nobody_waits_for_leaves_no_number_behind(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    a, _ = gateways
+    a.silent = True
+    server = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    # A caller that is cancelled while it waits.
+    waiting = asyncio.create_task(server.vouch(42, "pass-for-42"))
+    await asyncio.wait_for(a.unanswered.wait(), 3)
+    assert len(server._pending) == 1
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert server._pending == {}
+    # And one that times out.
+    with pytest.raises(CrowdyExecError) as late:
+        await server.vouch(42, "pass-for-42", timeout=0.05)
+    assert late.value.status == "DeadlineExceeded"
+    assert server._pending == {}
     await server.close()
 
 
