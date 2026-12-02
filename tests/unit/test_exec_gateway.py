@@ -363,6 +363,49 @@ def test_the_gateway_check_answers_as_crowdyjs_does(case: dict[str, Any]) -> Non
     assert (why is None) == case["dials"], why
 
 
+@pytest.mark.parametrize(
+    "gateway",
+    [
+        "wss://exec%2d1.dev.example.com",  # an encoded label inside the estate
+        "wss://ck%2eevil.example.com",  # an encoded dot: one label here, two once decoded
+        "wss://evil.net%2f.example.com",  # an encoded slash: another host once decoded
+        "wss://exec-ä.dev.example.com",  # a name outside ASCII, dialed as another name
+        "wss://exec-1.dev.exаmple.com",  # a Cyrillic а
+        "wss://exec-1.dev.example.com:44%33",
+        "wss://[fe80::1%25eth0]",  # a zone id names an interface of this machine
+        "ws://127.0.0.1%2e.localhost:9000",
+    ],
+)
+def test_a_gateway_whose_host_is_not_plain_ascii_is_refused_on_any_estate(gateway: str) -> None:
+    from crowdypy.domains.exec import exec_gateway_refusal
+    from crowdypy.estate import why_host_not_plain, why_not_follow
+
+    for api in ("https://ck.dev.example.com", "http://localhost:3000", gateway):
+        why = exec_gateway_refusal(api, gateway)
+        assert why is not None, (api, gateway)
+        assert "example" not in why  # the reason shows no part of the address
+    # One function for both credentials: the hub connect token and the player's bearer.
+    said = why_host_not_plain(gateway)
+    assert said == "its host has a percent sign or a character outside ASCII"
+    # A port that is no number is no URL at all, which both rules say first.
+    answers = {said, "it is not an absolute URL"}
+    assert exec_gateway_refusal("https://ck.dev.example.com", gateway) in answers
+    assert why_not_follow("wss://ck.dev.example.com", gateway) in answers
+
+
+def test_a_plain_gateway_on_the_estate_is_still_dialed() -> None:
+    from crowdypy.domains.exec import exec_gateway_refusal
+    from crowdypy.estate import why_host_not_plain
+
+    for gateway in (
+        "wss://exec-1.dev.example.com",
+        "wss://exec-1.dev.example.com:8443/v1/connect?token=a%2fb",  # a percent sign after it
+    ):
+        assert why_host_not_plain(gateway) is None
+        assert exec_gateway_refusal("https://ck.dev.example.com", gateway) is None
+    assert why_host_not_plain("not a url") is None
+
+
 async def test_connect_refuses_a_gateway_off_the_estate_without_dialing(
     api: Any, graphql: Any
 ) -> None:

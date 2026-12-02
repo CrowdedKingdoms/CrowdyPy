@@ -33,8 +33,10 @@ class AdminAPI:
     organizations: OrganizationsAPI
     #: Org-managed players: the organization's own players and signing keys.
     managed_players: ManagedPlayersAPI
-    #: Fleet sessions for the organization's own game servers (open, refresh, close), with
-    #: the organization's org token as the client's bearer, on a server the organization runs.
+    #: Fleet sessions for the organization's own game servers (open, refresh, close, list),
+    #: with the organization's org token as the client's bearer, on a server the organization
+    #: runs. An admin's session with ``manage_players`` lists the open sessions and closes
+    #: any of them.
     fleet_sessions: FleetSessionsAPI
     #: The app registry, routing and player-code admission policy.
     apps: AppsAPI

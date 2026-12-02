@@ -1,5 +1,10 @@
 #include "crowdy/graphql/websocket.hpp"
 
+// curl.h includes windows.h on MSVC. NOMINMAX has to be set before that,
+// or the min/max macros break std::numeric_limits<T>::max().
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <curl/curl.h>
 
 #if LIBCURL_VERSION_NUM < 0x080d00
@@ -22,6 +27,12 @@
 #include <string>
 #include <thread>
 #include <utility>
+
+#include "curl_windows.hpp"
+
+#if defined(max) || defined(min)
+#error "windows.h min/max macros are still defined; the libcurl WebSocket transport needs NOMINMAX"
+#endif
 
 namespace crowdy::graphql {
 
@@ -177,10 +188,10 @@ class CurlWebSocketConnection final
     std::lock_guard lock(mutex_);
     if (!started_ || finished_ || closing_) return Errc::NotConnected;
     constexpr std::size_t maxQueuedFrames = 64;
+    // (max)() is not a macro invocation if windows.h's max is still defined.
+    const std::size_t sizeMax = (std::numeric_limits<std::size_t>::max)();
     const std::size_t maxQueuedBytes =
-        request_.maxFrameBytes > std::numeric_limits<std::size_t>::max() / 4
-            ? std::numeric_limits<std::size_t>::max()
-            : request_.maxFrameBytes * 4;
+        request_.maxFrameBytes > sizeMax / 4 ? sizeMax : request_.maxFrameBytes * 4;
     if (outbound_.size() >= maxQueuedFrames ||
         frame.payload.size() > maxQueuedBytes - queuedBytes_) {
       return Errc::BufferTooSmall;
@@ -298,6 +309,10 @@ class CurlWebSocketConnection final
                      std::max<long>(0, request_.connectTimeoutMs));
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "ws,wss");
+    // libcurl's defaults, said all the same, as the HTTP transport says them: what a
+    // socket that carries the bearer trusts does not rest on a default.
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errorBuffer.data());
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, this);
