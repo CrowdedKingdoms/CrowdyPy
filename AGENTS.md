@@ -463,6 +463,32 @@ released pin whenever a branch was written against an unreleased one.
   run live: `fleet_sessions.list`, an admin's `close`, the voxel calls and a refresh that
   names another address have no live suite yet.
 
+## CrowdyCPP 0.96.1 (0.42.1)
+
+0.42.1 is 0.42.0 with CrowdyCPP 0.96.1 vendored (`dev/v0.96.1`, fa03940), the pin still at
+CrowdyJS 18.42.0 (`dev/v18.42.0`, eaf8792). **0.42.0 never left dev**: CrowdyCPP 0.96.0 could
+not be promoted (its documents for the v2.95 fields sat in its headers until the published
+schema had them), and a CrowdyPy promotion re-makes its pins from CrowdyCPP's tag on the
+destination tier, so it needs the vendored CrowdyCPP version released there. This is the
+second time (0.40.0 and CrowdyCPP 0.94.1 was the first): before a CrowdyPy release, ask
+whether its CrowdyCPP version can leave dev.
+
+- **CrowdyCPP 0.96.1 changed nothing under `replication/`, `session/` or `core/`**, so the
+  binding is as it was and no benchmark was run. Its changes are generated documents and
+  one function.
+- **One function for both credentials: `crowdypy.estate.why_host_not_plain(url)`**
+  (CrowdyCPP's `whyHostNotPlain`). `why_not_follow` (the player's bearer) and
+  `domains/exec.py`'s `exec_gateway_refusal` (a hub connect token) both ask it. Until 0.42.1
+  the gateway check shared the estate and IP rules and not this one:
+  `wss://evil.net%2f.example.com` passed as a gateway on the estate of `example.com`. The
+  vendored `exec-gateway-cases.json` (CrowdyJS's) has no such case, because CrowdyJS's URL
+  parser normalizes the host it compares; the cases are in `tests/unit/test_exec_gateway.py`.
+  A third rule that decides where a credential goes on a server's word asks the same
+  function.
+- **A patch release keeps the six version sites together** (`test_release_versions.py`):
+  the README's first `**vX.Y.Z` line and MIGRATION's first heading are 0.42.1's, above
+  0.42.0's, which stay.
+
 ## Releasing
 
 The version lives in six places that `tests/unit/test_release_versions.py` holds together:

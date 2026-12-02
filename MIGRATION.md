@@ -3,6 +3,25 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.42.1
+
+0.42.0 with CrowdyCPP 0.96.1 vendored in place of 0.96.0. It needs what 0.42.0 needs, and your code needs no
+change. 0.42.0 stayed on dev: 0.42.1 is the 0.42 release for test and prod, so read the 0.42.0 section below if
+you come from 0.41.0. Application API v2.95.1 has been on dev and test since December 1, 2026, and on prod since
+December 2, 2026.
+
+One thing behaves differently:
+
+- **A hub gateway whose host is not plain ASCII is refused.** `client.exec.connect` and
+  `client.exec.connect_as_server` dial the gateway the Application API names only when `exec_gateway_refusal`
+  passes it. A gateway whose host or port has a percent sign or a character outside ASCII is now refused, on
+  any estate, by the same function the follow rule uses (`crowdypy.estate.why_host_not_plain`). The check
+  compares the host as it is written and decodes nothing, so a host that a WebSocket client could read as
+  another name is never dialed with a connect token. No gateway the platform names has such a host.
+
+CrowdyCPP 0.96.1 behaves as 0.96.0 does. It changes nothing in the realtime connection, the world session, or
+the fleet session.
+
 ## 0.42.0
 
 Vendors CrowdyCPP 0.96.0 and syncs CrowdyJS 18.42.0's schema and operations. It follows Application API v2.95.0
