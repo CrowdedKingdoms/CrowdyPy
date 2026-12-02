@@ -39,6 +39,7 @@ from crowdypy.errors import (
     CrowdyProtocolError,
     retry_wait_ms,
 )
+from crowdypy.estate import same_estate_hosts
 from crowdypy.utils import bigint, decode_base64, encode_base64
 
 if TYPE_CHECKING:
@@ -677,7 +678,6 @@ class _Url(NamedTuple):
     credentials: bool
 
 
-_IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
 _LOOPBACK_V4 = re.compile(r"127\.\d{1,3}\.\d{1,3}\.\d{1,3}")
 
 
@@ -695,10 +695,6 @@ def _parse_url(raw: str) -> _Url | None:
     return _Url(parts.scheme.lower(), host, bool(parts.username) or bool(parts.password))
 
 
-def _is_ip_literal(host: str) -> bool:
-    return host.startswith("[") or _IPV4.fullmatch(host) is not None
-
-
 def _is_loopback(host: str) -> bool:
     return (
         host == "localhost"
@@ -709,12 +705,9 @@ def _is_loopback(host: str) -> bool:
 
 
 def _same_estate(a: _Url, b: _Url) -> bool:
-    if a.host == b.host:
-        return True
-    if _is_ip_literal(a.host) or _is_ip_literal(b.host):
-        return False
-    site_a = ".".join(a.host.split(".")[-2:])
-    return site_a == ".".join(b.host.split(".")[-2:]) and "." in site_a
+    # One rule for every address a server names (crowdypy.estate): one host, or two DNS
+    # names on one site; never two different IP addresses.
+    return same_estate_hosts(a.host, b.host)
 
 
 def _gateway_name(gateway_url: object) -> str:

@@ -11,7 +11,14 @@ import sys
 
 from crowdypy.errors import CrowdyError
 
-__all__ = ["assert_organization_server", "organization_server_refusal"]
+__all__ = [
+    "assert_organization_server",
+    "assert_organization_server_for_org_token",
+    "organization_server_refusal",
+]
+
+#: How an organization's org token starts.
+_ORG_TOKEN_PREFIX = "cko_"
 
 #: Where Python runs on a player's device or inside a browser page, by ``sys.platform``.
 _PLAYER_PLATFORMS = {
@@ -46,3 +53,21 @@ def assert_organization_server(what: str) -> None:
         f"{what} takes your organization's org token, which never goes into a browser page or "
         f"a game client, and {why}. Call it from a server your organization runs."
     )
+
+
+def assert_organization_server_for_org_token(
+    what: str, bearer: str | None, *, unknown: bool = False
+) -> None:
+    """For a call that takes an organization's org token or an organization admin's session
+    (``fleet_sessions.list`` and ``fleet_sessions.close``): refuses, as
+    :func:`assert_organization_server` does, when the bearer is an org token and the runtime
+    is not a server's. An admin's session is what a page holds (Studio is one), so with any
+    other bearer, or none, the call is made and the Application API decides.
+
+    ``bearer`` is the token the request will carry, read from the transport that sends it
+    (``AsyncGraphQLClient.bearer()``), so the check and the request cannot disagree.
+    ``unknown`` says the transport could not say: the call is then refused as an org token's
+    would be. CrowdyJS's ``assertOrganizationServerForOrgToken``."""
+    if not unknown and (bearer is None or not bearer.startswith(_ORG_TOKEN_PREFIX)):
+        return
+    assert_organization_server(what)

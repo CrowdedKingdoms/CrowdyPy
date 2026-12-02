@@ -141,6 +141,8 @@ _LAZY: dict[str, str] = {
     "move_from_error": "crowdypy.datacenter_redirect",
     "move_from_errors": "crowdypy.datacenter_redirect",
     "is_same_estate": "crowdypy.estate",
+    "may_follow": "crowdypy.estate",
+    "why_not_follow": "crowdypy.estate",
     "Endpoint": "crowdypy.rediscover",
     "create_bootstrap_rediscover": "crowdypy.rediscover",
     "create_mint_rediscover": "crowdypy.rediscover",
@@ -246,6 +248,19 @@ _LAZY: dict[str, str] = {
     "MAX_RETRY_AFTER_WAIT_MS": "crowdypy.errors",
     "retry_wait_ms": "crowdypy.errors",
     "MANAGED_PLAYERS_DELETE_MAX": "crowdypy.domains.managed_players",
+    # Application API v2.95.0: an organization's open fleet sessions, and counting and
+    # removing an app's recorded voxel edits
+    "FleetSessionListing": "crowdypy.domains.fleet_sessions",
+    "VOXEL_UPDATES_DELETE_MAX_CALLS": "crowdypy.domains.voxels",
+    "VoxelUpdatesDeletion": "crowdypy.domains.voxels",
+    # the addresses a client could not reach, and what a re-discovery did
+    "RediscoverResult": "crowdypy.reach",
+    "UnreachableAddresses": "crowdypy.reach",
+    "UnreachableEndpoint": "crowdypy.reach",
+    "address_key": "crowdypy.reach",
+    "UNREACHABLE_ADDRESSES_MAX": "crowdypy.reach",
+    "UNREACHABLE_ADDRESS_FORGET_MS": "crowdypy.reach",
+    "REDISCOVER_PROBE_TIMEOUT_MS": "crowdypy.rediscover",
 }
 _SUBMODULES = {
     "codecs",
@@ -398,6 +413,9 @@ if TYPE_CHECKING:
         FleetSessionAnswer as FleetSessionAnswer,
     )
     from crowdypy.domains.fleet_sessions import (
+        FleetSessionListing as FleetSessionListing,
+    )
+    from crowdypy.domains.fleet_sessions import (
         FleetSessionsAPI as FleetSessionsAPI,
     )
     from crowdypy.domains.fleet_sessions import fleet_current_server as fleet_current_server
@@ -510,7 +528,13 @@ if TYPE_CHECKING:
         UsersAPI as UsersAPI,
     )
     from crowdypy.domains.voxels import (
+        VOXEL_UPDATES_DELETE_MAX_CALLS as VOXEL_UPDATES_DELETE_MAX_CALLS,
+    )
+    from crowdypy.domains.voxels import (
         VoxelsAPI as VoxelsAPI,
+    )
+    from crowdypy.domains.voxels import (
+        VoxelUpdatesDeletion as VoxelUpdatesDeletion,
     )
     from crowdypy.errors import (
         ACCESS_NOT_GRANTED_CODE as ACCESS_NOT_GRANTED_CODE,
@@ -759,6 +783,12 @@ if TYPE_CHECKING:
     from crowdypy.estate import (
         is_same_estate as is_same_estate,
     )
+    from crowdypy.estate import (
+        may_follow as may_follow,
+    )
+    from crowdypy.estate import (
+        why_not_follow as why_not_follow,
+    )
     from crowdypy.exec_gateway import (
         EXEC_CLOSE_ACCESS_ENDED as EXEC_CLOSE_ACCESS_ENDED,
     )
@@ -821,6 +851,27 @@ if TYPE_CHECKING:
     )
     from crowdypy.pkce import (
         generate_state as generate_state,
+    )
+    from crowdypy.reach import (
+        UNREACHABLE_ADDRESS_FORGET_MS as UNREACHABLE_ADDRESS_FORGET_MS,
+    )
+    from crowdypy.reach import (
+        UNREACHABLE_ADDRESSES_MAX as UNREACHABLE_ADDRESSES_MAX,
+    )
+    from crowdypy.reach import (
+        RediscoverResult as RediscoverResult,
+    )
+    from crowdypy.reach import (
+        UnreachableAddresses as UnreachableAddresses,
+    )
+    from crowdypy.reach import (
+        UnreachableEndpoint as UnreachableEndpoint,
+    )
+    from crowdypy.reach import (
+        address_key as address_key,
+    )
+    from crowdypy.rediscover import (
+        REDISCOVER_PROBE_TIMEOUT_MS as REDISCOVER_PROBE_TIMEOUT_MS,
     )
     from crowdypy.rediscover import (
         Endpoint as Endpoint,

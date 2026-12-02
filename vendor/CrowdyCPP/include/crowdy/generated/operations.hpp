@@ -2,7 +2,7 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: 22595915cfc02c8ccfaa01bcf3c330b42ceeeb729e939eab6881795738945cf8
+// schema.gql sha256: 515243ddace1934d12f9c3e472f3cae0f62d4dcc3204f022a1d0232e25c48b90
 // operations sha256: eb30824b4030a900259f587fafbccbd74c092f37262db30454301712ae9bef76
 
 #pragma once

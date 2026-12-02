@@ -5,7 +5,7 @@ are in `pyproject.toml` (`[project].version`, `[tool.crowdypy.crowdyjs]`,
 `[tool.crowdypy.crowdycpp]`); `tests/unit/test_release_versions.py` refuses this page when
 its version disagrees.
 
-- CrowdyPy `0.41.0`
+- CrowdyPy `0.42.0`
 - API surface: CrowdyJS (the pinned version and commit in `pyproject.toml`); the generated
   `docs/parity-matrix.md` lists every covered method, every native equivalent and every
   browser exclusion with its reason. The gate is strict: there are no portable gaps, and a
@@ -34,6 +34,15 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
+- 0.42.0 selects `fleetSessionsOpen` in `managed_players.settings`, so that call needs Application API v2.95.0; so
+  do `fleet_sessions.list`, `voxels.count`, `voxels.delete`, and `voxels.delete_until_complete`. An older
+  Application API answers these with a GraphQL validation error. An organization admin's `fleet_sessions.close`
+  and a refresh sent again after a lost answer (`portal.refresh`) rely on v2.95.0 too: an older API refuses
+  both. The client's requests follow the address a refresh's answer names, which is meant for Application API
+  v2.95.1 and later: from then a refresh is answered with the instance that answered it while that instance
+  stays in service. An older API names the instance with the fewest realtime connections, which
+  can be one instance for every request-only client: set `follow_refresh_address=False` against it. Every
+  other call needs what 0.41.0 needs.
 - 0.41.0 selects `userId` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
   `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API
   v2.90.0; so do `managed_players.delete_many` and an `ip6` in a fleet refresh's `currentServer`.

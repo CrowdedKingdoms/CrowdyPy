@@ -21,12 +21,22 @@ from crowdypy.graphql import graphql_endpoint
 
 __all__ = [
     "BOOTSTRAP_QUERY",
+    "REDISCOVER_PROBE_TIMEOUT_MS",
+    "REDISCOVER_PROBE_TIMEOUT_S",
     "Endpoint",
     "MintCapablePortal",
     "RediscoverFn",
     "create_bootstrap_rediscover",
     "create_mint_rediscover",
 ]
+
+#: The longest the re-discovery question waits for the shared origin, in seconds. It is
+#: asked on the path of a request that has just failed, which has already waited its own
+#: timeout; the question is one small query, and the shared origin either answers it quickly
+#: or is in no state to say where to go. CrowdyCPP's probe waits the same.
+REDISCOVER_PROBE_TIMEOUT_S = 10.0
+#: :data:`REDISCOVER_PROBE_TIMEOUT_S` in milliseconds, as CrowdyJS names it.
+REDISCOVER_PROBE_TIMEOUT_MS = 10_000
 
 BOOTSTRAP_QUERY = (
     "query CrowdyPyRediscover($appId: BigInt!) {\n"
@@ -90,22 +100,40 @@ def create_bootstrap_rediscover(
     *,
     app_id: str | None = None,
     http_client: httpx.AsyncClient | None = None,
-    timeout: float = 10.0,
+    timeout: float = REDISCOVER_PROBE_TIMEOUT_S,
+    connect_timeout: float = 5.0,
     logger: logging.Logger | None = None,
 ) -> RediscoverFn:
     """Re-discover by asking the discovery origin's ``gameClientBootstrap``.
 
     ``discovery_url`` must be the load balancer (``mint_app_token``'s ``discovery_url``),
-    never the instance it exists to replace.
+    never the instance it exists to replace. The question carries no balancer cookie, so
+    the shared origin answers from any instance.
     """
     log = logger or logging.getLogger("crowdypy")
     endpoint = graphql_endpoint(discovery_url) or discovery_url
     pinned_app_id = app_id
+    warned_no_app_id = False
+    # Connecting waits ``connect_timeout`` at most, apart from the whole question's
+    # ``timeout`` (0 sets none of its own).
+    waits = httpx.Timeout(
+        timeout, connect=min(timeout, connect_timeout) if connect_timeout > 0 else timeout
+    )
 
     async def rediscover(app_id: str | None) -> Endpoint | None:
+        nonlocal warned_no_app_id
         target = pinned_app_id or app_id
         if not target:
-            log.warning("Cannot re-discover: no app id. Pass one to create_bootstrap_rediscover.")
+            # The shared origin is asked where an app is served, and this client cannot say
+            # which. Said once: an identity client plays no app, and since 0.42.0 its
+            # failing requests would otherwise say this every third time.
+            if not warned_no_app_id:
+                warned_no_app_id = True
+                log.warning(
+                    "Cannot re-discover: this client knows no app id. Build it with app_id, "
+                    "give it its app token with set_app_token, or pass app_id to "
+                    "create_bootstrap_rediscover."
+                )
             return None
         headers = {"Content-Type": "application/json"}
         token = get_token()
@@ -113,14 +141,25 @@ def create_bootstrap_rediscover(
             headers["Authorization"] = f"Bearer {token}"
         body = msgspec.json.encode({"query": BOOTSTRAP_QUERY, "variables": {"appId": str(target)}})
         try:
+            # The question carries the bearer, so it goes to the shared origin and nowhere a
+            # redirect names: ``follow_redirects`` is off for this request whatever the
+            # caller's ``http_client`` does, and a 3xx is an answer that names no endpoint.
             if http_client is not None:
                 response = await http_client.post(
-                    endpoint, content=body, headers=headers, timeout=timeout
+                    endpoint,
+                    content=body,
+                    headers=headers,
+                    timeout=waits,
+                    follow_redirects=False,
                 )
             else:
-                async with httpx.AsyncClient() as client:
+                async with httpx.AsyncClient(follow_redirects=False) as client:
                     response = await client.post(
-                        endpoint, content=body, headers=headers, timeout=timeout
+                        endpoint,
+                        content=body,
+                        headers=headers,
+                        timeout=waits,
+                        follow_redirects=False,
                     )
             if response.status_code < 200 or response.status_code >= 300:
                 log.warning("Re-discovery via discovery_url failed: HTTP %s", response.status_code)
