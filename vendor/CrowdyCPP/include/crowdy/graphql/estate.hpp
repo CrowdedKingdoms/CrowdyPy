@@ -175,6 +175,23 @@ inline bool isSameEstate(std::string_view current, std::string_view candidate) {
   return siteA == site(*b) && siteA.find('.') != std::string::npos;
 }
 
+/// Why the host of an address a server names cannot be trusted as it is written, as a
+/// phrase, or nullopt when it can (0.96.1; the check itself is 0.96.0's, in whyNotFollow).
+/// The host or port has a percent sign or a byte outside ASCII. The rules here compare host
+/// strings and decode nothing, and an HTTP or WebSocket stack may decode `%2e` to a dot or
+/// convert a name outside ASCII before it connects, so what was compared would not be what
+/// is dialed. Such a host is refused and never decoded. One function, asked by both rules
+/// that decide where a credential may go on a server's word: whyNotFollow (the player's
+/// bearer) and domains::execGatewayRefusal (a hub connect token).
+inline std::optional<std::string> whyHostNotPlain(std::string_view url) {
+  for (const char c : detail::urlAuthority(url)) {
+    if (c == '%' || static_cast<unsigned char>(c) >= 0x80) {
+      return "its host has a percent sign or a character outside ASCII";
+    }
+  }
+  return std::nullopt;
+}
+
 /// Why a client on `current` may not follow a server-named `candidate`, as a phrase for a
 /// log line, or nullopt when it may (0.96.0). The one rule for every path that follows an
 /// address a server names; see the top of this file.
@@ -213,11 +230,7 @@ inline std::optional<std::string> whyNotFollow(std::string_view current,
     const auto byte = static_cast<unsigned char>(c);
     if (byte <= 0x20 || byte == 0x7f || c == '\\') return "it has a character no address has";
   }
-  for (const char c : detail::urlAuthority(candidate)) {
-    if (c == '%' || static_cast<unsigned char>(c) >= 0x80) {
-      return "its host has a percent sign or a character outside ASCII";
-    }
-  }
+  if (auto why = whyHostNotPlain(candidate)) return why;
   if (!isSameEstate(current, candidate)) {
     return detail::isIpLiteral(*estateHostname(current)) ||
                    detail::isIpLiteral(*estateHostname(candidate))

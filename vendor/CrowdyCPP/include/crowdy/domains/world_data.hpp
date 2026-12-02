@@ -320,26 +320,14 @@ class VoxelsAPI : public DomainBase {
  public:
   using DomainBase::DomainBase;
 
-  /// CrowdyJS 18.42.0's VoxelUpdateCount and DeleteVoxelUpdates documents, as written. They
-  /// are written here (0.96.0) because the published schema this SDK generates from does
-  /// not carry `voxelUpdateCount` and `deleteVoxelUpdates` yet; they move to
-  /// operations/voxels/ when it does (AGENTS.md).
+  /// The VoxelUpdateCount and DeleteVoxelUpdates documents, under the names 0.96.0 gave
+  /// them. They are generated from operations/voxels/ since 0.96.1 (0.96.0 wrote them out
+  /// here while the published schema did not carry `voxelUpdateCount` and
+  /// `deleteVoxelUpdates`).
   static constexpr std::string_view kVoxelUpdateCountDocument =
-      R"gql(query VoxelUpdateCount($input: VoxelUpdateSelectionInput!) {
-  voxelUpdateCount(input: $input) {
-    edits
-    chunks
-  }
-})gql";
+      gen::voxels::kVoxelUpdateCountDocument;
   static constexpr std::string_view kDeleteVoxelUpdatesDocument =
-      R"gql(mutation DeleteVoxelUpdates($input: DeleteVoxelUpdatesInput!) {
-  deleteVoxelUpdates(input: $input) {
-    dryRun
-    edits
-    chunks
-    complete
-  }
-})gql";
+      gen::voxels::kDeleteVoxelUpdatesDocument;
 
   graphql::Json list(const graphql::JVal& input) const {
     graphql::JVal vars;

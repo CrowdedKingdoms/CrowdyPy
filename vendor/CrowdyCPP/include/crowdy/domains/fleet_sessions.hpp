@@ -58,11 +58,11 @@
 /// | `SCOPE_MISSING` | the app is not in the org token's app list; list: the org token belongs to another organization | `errorWithCode` |
 /// | `FEATURE_DISABLED` | the tier does not serve org-managed players | `errorWithCode` |
 ///
-/// The three documents are generated from operations/fleetSessions/FleetSessions.graphql
-/// (crowdy/generated/operations.hpp, namespace gen::fleetSessions) since 0.94.1; the
-/// constants below are those, under the names 0.94.0 gave them. kFleetSessionsDocument is
-/// written here (0.96.0): the published schema this SDK generates from does not carry
-/// `fleetSessions` yet, and the document moves to that file when it does (AGENTS.md).
+/// The four documents are generated from operations/fleetSessions/FleetSessions.graphql
+/// (crowdy/generated/operations.hpp, namespace gen::fleetSessions): three since 0.94.1,
+/// and kFleetSessionsDocument since 0.96.1 (0.96.0 wrote it out here while the published
+/// schema did not carry `fleetSessions`). The constants below are those, under the names
+/// 0.94.0 and 0.96.0 gave them.
 namespace crowdy::domains {
 
 class FleetSessionsAPI : public DomainBase {
@@ -80,19 +80,8 @@ class FleetSessionsAPI : public DomainBase {
       gen::fleetSessions::kRefreshFleetSessionIsolatedDocument;
   static constexpr std::string_view kCloseFleetSessionDocument =
       gen::fleetSessions::kCloseFleetSessionIsolatedDocument;
-  /// CrowdyJS 18.42.0's FleetSessions document, as written.
   static constexpr std::string_view kFleetSessionsDocument =
-      R"gql(query FleetSessions($orgId: BigInt!, $appId: BigInt) {
-  fleetSessions(orgId: $orgId, appId: $appId) {
-    gameTokenId
-    appId
-    orgTokenId
-    maxPlayers
-    openedAt
-    refreshedAt
-    expiresAt
-  }
-})gql";
+      gen::fleetSessions::kFleetSessionsIsolatedDocument;
 
   /// Open a fleet session in one of the organization's apps (`openFleetSession`), when the
   /// game server starts. The answer is the session's token and gameTokenId, when it expires
