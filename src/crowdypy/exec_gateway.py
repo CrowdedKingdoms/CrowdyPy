@@ -39,6 +39,7 @@ from crowdypy.domains.exec import (
     exec_status,
 )
 from crowdypy.errors import ApiFailure, api_failure_of
+from crowdypy.utils import PASS_MAX_BYTES
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection as AsyncSocket
@@ -102,7 +103,7 @@ class ExecCallAs:
 
 #: The most bytes of UTF-8 a pass is in a vouch frame. A longer one does not decode at the
 #: gateway, which ends the session, so the SDK refuses it before it sends.
-EXEC_PASS_MAX_BYTES = 2048
+EXEC_PASS_MAX_BYTES = PASS_MAX_BYTES
 
 
 @dataclass(frozen=True, slots=True, repr=False)

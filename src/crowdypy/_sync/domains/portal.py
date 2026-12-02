@@ -34,7 +34,7 @@ from crowdypy.errors import CrowdyError, CrowdyProtocolError
 from crowdypy._sync.graphql import GraphQLClient
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import SessionStore
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, pass_or_absent, redacted_rich_repr
 from crowdypy.domains.portal import AcceptedLegalDocument, AppAuthorizationGrant, AppRuntimeGate, AppTokenResponse, AuthorizedServer, CurrentServer, MemoryPkceStore, MinecraftChallenge, PkceStore, PlayerPass, PortalConsentRequiredError  # one class in both clients
 
 __all__ = [
@@ -289,6 +289,22 @@ INLINE_OPERATIONS = (
 )
 
 
+def _app_token(answer: object) -> AppTokenResponse:
+    """An app-token answer as the API (or an organization's server) made it. A ``playerPass``
+    that is not a pass (another type, empty, longer than a hub server reads) is read as
+    none before the answer is checked, so it never fails the sign-in it came with."""
+    if isinstance(answer, Mapping) and "playerPass" in answer:
+        answer = {**answer, "playerPass": pass_or_absent(answer["playerPass"])}
+    return msgspec.convert(answer, AppTokenResponse)
+
+
+def _player_pass(answer: object) -> PlayerPass:
+    """``playerPass``'s answer, with a ``pass`` that is not a pass read as none."""
+    if isinstance(answer, Mapping):
+        answer = {**answer, "pass": pass_or_absent(answer.get("pass"))}
+    return msgspec.convert(answer, PlayerPass)
+
+
 def _server_input(server: CurrentServer | Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(server, CurrentServer):
         return {"ip4": server.ip4, "clientPort": server.client_port}
@@ -337,7 +353,7 @@ class PortalAPI(Domain):
         and no refusal names an age.
         """
         payload = self._request(MINT_APP_TOKEN, {"input": {"appId": bigint(app_id)}})
-        return msgspec.convert(payload, AppTokenResponse)
+        return _app_token(payload)
 
     def create_authorization_code(
         self,
@@ -365,7 +381,7 @@ class PortalAPI(Domain):
             EXCHANGE_PORTAL_CODE,
             {"input": omit_none({"code": code, "codeVerifier": code_verifier})},
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -393,7 +409,7 @@ class PortalAPI(Domain):
         token = (
             response
             if isinstance(response, AppTokenResponse)
-            else msgspec.convert(response, AppTokenResponse)
+            else _app_token(response)
             if isinstance(response, Mapping) and response.get("token")
             else None
         )
@@ -426,7 +442,7 @@ class PortalAPI(Domain):
             EXCHANGE_MANAGED_PLAYER_ASSERTION,
             {"input": {"appId": bigint(app_id), "assertion": assertion}},
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -500,7 +516,7 @@ class PortalAPI(Domain):
                 }
             },
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -578,7 +594,7 @@ class PortalAPI(Domain):
             raise CrowdyProtocolError(
                 f"{operation.name}: the response has no 'refreshAppToken' field"
             )
-        token = msgspec.convert(data["refreshAppToken"], AppTokenResponse)
+        token = _app_token(data["refreshAppToken"])
         self._session.set_token(token.token)
         if self._on_refresh is not None:
             self._on_refresh(token)
@@ -597,8 +613,11 @@ class PortalAPI(Domain):
         ``APP_TOKEN_REQUIRED`` (:func:`crowdypy.errors.app_token_required_of`) and an org
         token ``ORG_TOKEN_NOT_ALLOWED``. An org token is what a pass is proof against, so it
         cannot ask for one. A player whose access to the app has ended is refused with the
-        reason, as at sign-in. Read-only: it stores nothing on this client."""
-        return msgspec.convert(self._request(PLAYER_PASS), PlayerPass)
+        reason, as at sign-in. Read-only: it stores nothing on this client.
+
+        ``pass_`` is ``None`` when the answer carried no pass a hub server can read (a pass
+        is a string of 1 to 2,048 bytes), so check it before you vouch with it."""
+        return _player_pass(self._request(PLAYER_PASS))
 
     def get_consent(self, app_id: str | int) -> dict[str, Any]:
         result: dict[str, Any] = self._request(PORTAL_CONSENT, {"appId": bigint(app_id)})

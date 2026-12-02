@@ -41,7 +41,7 @@ from crowdypy.errors import (
     retry_wait_ms,
 )
 from crowdypy.estate import same_estate_hosts, why_host_not_plain
-from crowdypy.utils import bigint, decode_base64, encode_base64
+from crowdypy.utils import bigint, decode_base64, encode_base64, redacted_rich_repr
 from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCallAsPolicy, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
 
 if TYPE_CHECKING:

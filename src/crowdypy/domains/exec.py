@@ -40,7 +40,7 @@ from crowdypy.errors import (
     retry_wait_ms,
 )
 from crowdypy.estate import same_estate_hosts, why_host_not_plain
-from crowdypy.utils import bigint, decode_base64, encode_base64
+from crowdypy.utils import bigint, decode_base64, encode_base64, redacted_rich_repr
 
 if TYPE_CHECKING:
     from crowdypy.exec_gateway import AsyncExecConnection
@@ -232,6 +232,9 @@ class ExecEndpoint(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
             f"ExecEndpoint(gateway_url={self.gateway_url!r}, host={self.host!r}, "
             f"expires_at={self.expires_at!r}, token=<redacted>)"
         )
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("token",))
 
 
 class ExecLogLine(msgspec.Struct, rename="camel", frozen=True, kw_only=True):

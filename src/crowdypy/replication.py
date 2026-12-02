@@ -184,12 +184,21 @@ def _not_present(raw: tuple[Any, ...] | None) -> ActorNotPresent | None:
 class TokenMaterial(NamedTuple):
     """What native UDP needs from an app token: the 64-character HMAC key, the token id every
     message carries, its expiry (epoch ms, 0 = never), and whether a refresh installed it on
-    the server the connection already uses (then the socket is kept)."""
+    the server the connection already uses (then the socket is kept). Its repr never shows
+    the token."""
 
     token: str
     game_token_id: int
     expires_at_ms: int = 0
     authorized_on_current_server: bool = False
+
+    def __repr__(self) -> str:
+        return (
+            f"TokenMaterial(game_token_id={self.game_token_id!r}, "
+            f"expires_at_ms={self.expires_at_ms!r}, "
+            f"authorized_on_current_server={self.authorized_on_current_server!r}, "
+            "token=<redacted>)"
+        )
 
 
 class _AppToken(Protocol):

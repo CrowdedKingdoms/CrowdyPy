@@ -74,7 +74,7 @@ from crowdypy._server_only import (
     assert_organization_server_for_org_token,
 )
 from crowdypy._sync.domains._base import Domain, omit_none
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, redacted_rich_repr
 from crowdypy.domains.fleet_sessions import FleetServer, FleetSessionAnswer, FleetSessionListing  # one class in both clients
 
 __all__ = [

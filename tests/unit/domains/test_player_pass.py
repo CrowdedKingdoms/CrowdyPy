@@ -16,7 +16,9 @@ import pytest
 import crowdypy
 from conftest import MockApi
 from crowdypy.auth_state import AuthState
-from crowdypy.domains.exec import ExecAPI, ExecCallAsPolicy
+from crowdypy.domains.auth import AuthResponse, AuthUser
+from crowdypy.domains.exec import ExecAPI, ExecCallAsPolicy, ExecEndpoint
+from crowdypy.domains.fleet_sessions import FleetServer, FleetSessionAnswer
 from crowdypy.domains.portal import (
     INLINE_OPERATIONS,
     PLAYER_PASS,
@@ -30,8 +32,12 @@ from crowdypy.errors import (
     app_token_required_of,
     org_token_required_of,
 )
+from crowdypy.exec_gateway import EXEC_PASS_MAX_BYTES, ExecVouch, encode_exec_frame
+from crowdypy.fleet import FleetPlayerToken
 from crowdypy.graphql import AsyncGraphQLClient
+from crowdypy.replication import TokenMaterial
 from crowdypy.sync import CrowdyClient
+from crowdypy.utils import PASS_MAX_BYTES, pass_or_absent
 
 PASS = "aGVhZGVy.Y2xhaW1z.c2lnbmF0dXJl-the-pass"
 APP_TOKEN = "a" * 64
@@ -274,3 +280,129 @@ def test_the_new_names_are_package_names() -> None:
         "PASS_INVALID",
     )
     assert crowdypy.EXEC_PASS_MAX_BYTES == 2048
+
+
+# ---- a pass is a string of 1 to 2,048 bytes, or there is none (CrowdyCPP 0.97.1) ----
+
+NOT_A_PASS = [
+    None,
+    "",
+    "p" * 2049,
+    "é" * 1025,  # 2,050 bytes of UTF-8 in 1,025 characters
+    7,
+    True,
+    ["a.b.c"],
+    {"pass": "a.b.c"},
+    b"a.b.c",
+]
+#: The ones an answer can carry: JSON has no bytes.
+IN_JSON = [value for value in NOT_A_PASS if not isinstance(value, bytes)]
+
+
+@pytest.mark.parametrize("value", NOT_A_PASS, ids=lambda v: type(v).__name__ + str(len(str(v))))
+def test_what_is_not_a_pass_is_read_as_none(value: Any) -> None:
+    assert pass_or_absent(value) is None
+
+
+@pytest.mark.parametrize("value", ["p", PASS, "p" * 2048, "é" * 1024, "\U0001f600" * 512])
+def test_a_string_of_1_to_2048_bytes_is_a_pass(value: str) -> None:
+    assert PASS_MAX_BYTES == 2048
+    assert len(value.encode()) <= PASS_MAX_BYTES
+    assert pass_or_absent(value) == value
+
+
+@pytest.mark.parametrize("value", IN_JSON, ids=lambda v: type(v).__name__ + str(len(str(v))))
+async def test_a_token_answer_whose_pass_is_no_pass_still_signs_in_and_has_none(
+    api: MockApi, graphql: AsyncGraphQLClient, session: AuthState, value: Any
+) -> None:
+    api.reply_with_root({**MINTED, "playerPass": value})
+    portal = PortalAPI(graphql, session)
+    for answer in (
+        await portal.mint_app_token(7),
+        await portal.exchange_code("code", "verifier"),
+        await portal.refresh(),
+        await portal.exchange_managed_player_assertion(7, "assertion"),
+        portal.adopt_app_token({**MINTED, "playerPass": value}),
+    ):
+        # The sign-in it came with is not failed by it, and there is no pass to show.
+        assert answer.token == MINTED["token"]
+        assert answer.player_pass is None
+
+
+def test_an_answer_built_by_hand_keeps_the_same_rule() -> None:
+    def answer(player_pass: Any) -> AppTokenResponse:
+        return AppTokenResponse(
+            token="t" * 64, game_token_id="9", app_id="7", expires_at="x", player_pass=player_pass
+        )
+
+    assert answer(PASS).player_pass == PASS
+    assert answer("p" * 2048).player_pass == "p" * 2048
+    for value in ("", "p" * 2049, "é" * 1025):
+        assert answer(value).player_pass is None
+        assert PlayerPass(pass_=value, expires_at="x").pass_ is None
+    assert PlayerPass(pass_=None, expires_at="x").pass_ is None
+    # With no pass there is nothing to redact, and the repr says so.
+    assert repr(PlayerPass(pass_="", expires_at="x")) == "PlayerPass(expires_at='x', pass_=None)"
+
+
+@pytest.mark.parametrize("value", IN_JSON, ids=lambda v: type(v).__name__ + str(len(str(v))))
+async def test_player_pass_answers_none_for_a_pass_no_hub_server_reads(
+    api: MockApi, graphql: AsyncGraphQLClient, session: AuthState, value: Any
+) -> None:
+    api.reply_with_root({"pass": value, "expiresAt": "2026-12-02T08:30:00.000Z"})
+    held = await PortalAPI(graphql, session).player_pass()
+    assert held.pass_ is None
+    assert held.expires_at == "2026-12-02T08:30:00.000Z"
+    # And a vouch with it sends nothing: the connection refuses what is no pass.
+    with pytest.raises(ValueError, match="not empty"):
+        encode_exec_frame(ExecVouch(1, 42, held.pass_))  # type: ignore[arg-type]
+
+
+def test_what_a_token_answer_calls_a_pass_is_what_vouch_takes() -> None:
+    # One bound for both: a pass an answer keeps is a pass a vouch frame carries.
+    assert EXEC_PASS_MAX_BYTES == PASS_MAX_BYTES
+    for value in ("p", "p" * 2048, "é" * 1024):
+        kept = pass_or_absent(value)
+        assert kept is not None
+        assert encode_exec_frame(ExecVouch(1, 42, kept))[0] == 0x06
+
+
+# ---- rich asks a struct for its fields, whatever its repr says ----
+
+
+def test_a_pretty_printer_is_shown_no_token_and_no_pass() -> None:
+    # msgspec answers rich's protocol (pretty printing, a log handler, a traceback with
+    # locals) with every field as it is, so each struct that holds a credential answers it
+    # for itself.
+    secret = "S3CR3T-" + "x" * 57
+    server = FleetServer(ip4="203.0.113.9", client_port=9000)
+    holders = [
+        AppTokenResponse(
+            token=secret, game_token_id="9", app_id="7", expires_at="x", player_pass=secret
+        ),
+        PlayerPass(pass_=secret, expires_at="x"),
+        AuthResponse(token=secret, game_token_id="9", user=AuthUser(user_id="42")),
+        FleetSessionAnswer(token=secret, game_token_id="9", app_id="7", server=server),
+        ExecEndpoint(gateway_url="wss://exec-1.example.test", token=secret, host="exec-1"),
+    ]
+    for holder in holders:
+        shown = dict(holder.__rich_repr__())
+        assert set(shown) == set(holder.__struct_fields__), "every field is still named"
+        assert secret not in f"{shown!r}", type(holder).__name__
+        assert secret not in repr(holder)
+        assert "<redacted>" in shown.values()
+    # A dataclass and a named tuple are shown by their own repr, which redacts.
+    for value in (
+        ExecVouch(1, 42, secret),
+        FleetPlayerToken(secret, 9),
+        TokenMaterial(secret, 9),
+    ):
+        assert secret not in repr(value), type(value).__name__
+        assert "<redacted>" in repr(value)
+        assert type(value).__repr__.__module__.startswith("crowdypy"), "a repr of its own"
+    # What is no credential is shown as it is, and a pass that is absent is shown absent.
+    assert dict(holders[0].__rich_repr__())["app_id"] == "7"
+    assert dict(PlayerPass(pass_=None, expires_at="x").__rich_repr__()) == {
+        "pass_": None,
+        "expires_at": "x",
+    }
