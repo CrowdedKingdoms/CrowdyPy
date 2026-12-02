@@ -40,7 +40,8 @@ requirement names one exactly, the same way a caret never matches an npm prerele
   and a refresh sent again after a lost answer (`portal.refresh`) rely on v2.95.0 too: an older API refuses
   both. The client's requests follow the address a refresh's answer names, which is meant for Application API
   v2.95.1 and later: from then a refresh is answered with the instance that answered it while that instance
-  stays in service. An older API names another instance most of the time, and following it is harmless. Every
+  stays in service. An older API names the instance with the fewest realtime connections, which
+  can be one instance for every request-only client: set `follow_refresh_address=False` against it. Every
   other call needs what 0.41.0 needs.
 - 0.41.0 selects `userId` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
   `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API

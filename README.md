@@ -306,8 +306,11 @@ refresh, the next request goes to the address the answer names.
 - **A client built with `follow_refresh_address=False` stays on the endpoint it was built
   with.** A refresh then installs its token and moves nothing. A call of your own to
   `client.follow_refresh_address(answer)` still follows.
-- **Before v2.95.1** a refresh's answer names another instance most of the time, and the
-  client follows that too. Its requests are answered the same way there.
+- **Before v2.95.1** a refresh's answer names the instance with the fewest realtime
+  connections, another one most of the time, and the client follows that too. Its requests
+  are answered the same way there, but clients that only make requests are not counted, so
+  they can all be sent to one instance. Against an older Application API, build such
+  clients with `follow_refresh_address=False`.
 
 ### Requests that get no answer start a re-discovery
 

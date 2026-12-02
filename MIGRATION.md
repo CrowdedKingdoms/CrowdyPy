@@ -53,8 +53,11 @@ a refresh's answer is meant for v2.95.1 and later. Everything else needs what 0.
   answering for longer than a token's lifetime, so a client that refreshes its token leaves in time. A live
   realtime connection is left as it is: nothing is closed and nothing is reassigned. Nothing moves for an answer
   with no address, for the address in use, for an address the client could not reach in the last 5 minutes, and
-  for an address outside the client's estate. Before v2.95.1 a refresh's answer names another instance most of
-  the time, and the client follows that too; its requests are answered the same way there. If your code builds a
+  for an address outside the client's estate. Before v2.95.1 a refresh's answer names the instance with the
+  fewest realtime connections, another one most of the time, and the client follows that too. Its requests are
+  answered the same way there, but clients that only make requests are not counted, so they can all be sent to
+  one instance: against an older Application API, build such clients with `follow_refresh_address=False`. If your
+  code builds a
   second client from `refreshed.application_api_url`, it can stop: the client that refreshed has moved.
 - **A client that only makes requests finds its app again.** A client built with `discovery_url` or `rediscover`
   counts the requests in a row that got no answer. After `rediscover_after_failures` of them (3), it asks the

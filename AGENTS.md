@@ -347,8 +347,11 @@ released pin whenever a branch was written against an unreleased one.
   `request_reassignment`, no close. Not followed: no address, the address in use
   (`address_key`, so a trailing slash or `:443` is the same address), an address in the
   unreachable memory, an address the follow rule refuses. Against an older API the answer names
-  another instance most of the time and following it is harmless, so there is no version
-  check. The refresh documents select `applicationApiUrl` and `applicationApiWsUrl`
+  the instance with the fewest realtime connections. Following it is correct (each such
+  address serves the app) and there is no version check, but request-only clients are not
+  in that count, so every one that follows can land on one instance: README and MIGRATION
+  tell such a caller to set `follow_refresh_address=False` there (found 2026-12-02, after
+  the first wording called it harmless). The refresh documents select `applicationApiUrl` and `applicationApiWsUrl`
   (`_APP_TOKEN_FIELDS`).
 - **One rule for every address a server names: `crowdypy.estate.why_not_follow(current,
   candidate)` (and `may_follow`), shared by the three SDKs.** CrowdyCPP's
