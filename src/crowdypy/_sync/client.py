@@ -227,7 +227,7 @@ class CrowdyClient:
         #: organization runs: an org token and a fleet token never go to a player's device.
         #: An organization admin's session (``manage_players``) may ``list`` the open
         #: sessions and ``close`` any of them.
-        self.fleet_sessions = FleetSessionsAPI(self.graphql, self.session.get_token)
+        self.fleet_sessions = FleetSessionsAPI(self.graphql)
         self.app_access = AppAccessAPI(self.graphql)
         self.billing = BillingAPI(self.graphql)
         self.payments = PaymentsAPI(self.graphql)

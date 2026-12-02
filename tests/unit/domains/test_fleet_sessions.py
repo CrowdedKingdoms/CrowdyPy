@@ -301,9 +301,13 @@ def test_which_runtimes_may_use_an_org_token(platform: str, refusal: str | None)
 
 
 async def test_the_calls_refuse_before_any_request_where_python_is_not_a_server(
-    api: MockApi, graphql: AsyncGraphQLClient, monkeypatch: pytest.MonkeyPatch
+    api: MockApi,
+    graphql: AsyncGraphQLClient,
+    session: AuthState,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(_server_only, "_runtime_platform", lambda: "emscripten")
+    session.set_token(ORG_TOKEN)
     fleet = FleetSessionsAPI(graphql)
     exec_api = ExecAPI(graphql)
     calls = [
@@ -537,7 +541,7 @@ async def test_list_answers_the_organizations_open_sessions(
 ) -> None:
     session.set_token(ORG_TOKEN)
     api.reply_with_root(LISTED)
-    listed = await FleetSessionsAPI(graphql, session.get_token).list(3)
+    listed = await FleetSessionsAPI(graphql).list(3)
     assert api.last.operation_name == "FleetSessions"
     assert "fleetSessions(orgId: $orgId, appId: $appId)" in api.last.query
     assert api.last.variables == {"orgId": "3"}  # no app: every app of the organization
@@ -566,7 +570,7 @@ async def test_list_answers_the_organizations_open_sessions(
     # A listed session names itself as close takes it.
     stale = listed[1]
     api.reply_with_root(True)
-    fleet = FleetSessionsAPI(graphql, session.get_token)
+    fleet = FleetSessionsAPI(graphql)
     assert await fleet.close({"appId": stale.app_id, "gameTokenId": stale.game_token_id})
     assert api.last.variables == {"input": {"appId": "8", "gameTokenId": "9007199254740993"}}
 
@@ -640,18 +644,35 @@ async def test_an_admins_session_lists_and_closes_in_a_page_and_an_org_token_doe
     await client.aclose()
 
 
-async def test_without_a_bearer_reader_list_and_close_run_only_on_a_server(
-    api: MockApi, graphql: AsyncGraphQLClient, monkeypatch: pytest.MonkeyPatch
+async def test_list_and_close_read_the_bearer_from_the_transport_that_sends_it(
+    api: MockApi, graphql: AsyncGraphQLClient, session: AuthState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_server_only, "_runtime_platform", lambda: "ios")
-    fleet = FleetSessionsAPI(graphql)  # the bearer is unknown: refused as an org token's
-    for call in (lambda: fleet.list(3), lambda: fleet.close({"appId": "7", "gameTokenId": "1"})):
-        with pytest.raises(CrowdyError, match="Call it from a server your organization runs"):
-            await call()
+    assert graphql.bearer() is None
+    session.set_token(ORG_TOKEN)
+    assert graphql.bearer() == ORG_TOKEN  # what the next request will carry
+
+    # A transport that cannot say what it sends: refused as an org token's would be.
+    class Silent:
+        async def request(self, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("no request is made")
+
+    for transport in (Silent(), graphql):
+        fleet = FleetSessionsAPI(transport)  # type: ignore[arg-type]
+        for call in (
+            lambda fleet=fleet: fleet.list(3),
+            lambda fleet=fleet: fleet.close({"appId": "7", "gameTokenId": "1"}),
+        ):
+            with pytest.raises(CrowdyError, match="Call it from a server your organization runs"):
+                await call()
     assert api.sent == []
-    # No bearer at all is not an org token: the API answers UNAUTHENTICATED itself.
+
+    # No bearer at all is not an org token, and neither is a session: the API decides.
     api.reply_with_root([])
-    assert await FleetSessionsAPI(graphql, lambda: None).list(3) == []
+    for token in (None, ADMIN_SESSION):
+        session.set_token(token)
+        assert await FleetSessionsAPI(graphql).list(3) == []
+    assert len(api.sent) == 2
 
 
 def test_the_blocking_client_lists_and_an_admin_closes(api: MockApi) -> None:

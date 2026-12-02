@@ -61,7 +61,7 @@ the readers in :mod:`crowdypy.errors`:
 from __future__ import annotations
 
 import builtins  # FleetSessionsAPI.list shadows the builtin in the class's annotations
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 import msgspec
@@ -73,7 +73,6 @@ from crowdypy._server_only import (
     assert_organization_server_for_org_token,
 )
 from crowdypy.domains._base import Domain, omit_none
-from crowdypy.graphql import AsyncGraphQLClient
 from crowdypy.utils import bigint
 
 __all__ = [
@@ -228,15 +227,18 @@ class FleetSessionsAPI(Domain):
     """Open, keep, end and list fleet sessions with the organization's org token. An
     organization admin's session lists them and ends any of them.
 
-    ``bearer`` reads the token the client's requests carry. ``list`` and ``close`` use it to
-    tell an org token (a server's) from an admin's session (which a page may hold); the
-    client supplies it. Without it both calls run only on a server."""
+    ``list`` and ``close`` read the token the transport's next request carries
+    (``AsyncGraphQLClient.bearer()``), to tell an org token (a server's) from an admin's
+    session (which a page may hold). With a transport that cannot say, both calls run only
+    on a server."""
 
-    def __init__(
-        self, graphql: AsyncGraphQLClient, bearer: Callable[[], str | None] | None = None
-    ) -> None:
-        super().__init__(graphql)
-        self._bearer = bearer
+    def _assert_server_for_org_token(self, what: str) -> None:
+        read = getattr(self._graphql, "bearer", None)
+        token = read() if callable(read) else NotImplemented
+        if token is None or isinstance(token, str):
+            assert_organization_server_for_org_token(what, token)
+        else:
+            assert_organization_server_for_org_token(what, None, unknown=True)
 
     async def open(self, app_id: str | int) -> FleetSessionAnswer:
         """Open a fleet session in one of the organization's apps (``openFleetSession``), when
@@ -288,7 +290,7 @@ class FleetSessionsAPI(Domain):
           also runs in a page.
 
         Revoking an org token still ends every session that token opened."""
-        assert_organization_server_for_org_token("fleet_sessions.close", self._bearer)
+        self._assert_server_for_org_token("fleet_sessions.close")
         return bool(await self._request(ops.CLOSE_FLEET_SESSION, {"input": _named(input)}))
 
     async def list(
@@ -318,7 +320,7 @@ class FleetSessionsAPI(Domain):
         token belongs to another organization, or the app is not in its app list) or
         ``FORBIDDEN`` (the user does not hold ``manage_players``, the org token lacks
         ``fleet:session``, or the app is not one of the organization's)."""
-        assert_organization_server_for_org_token("fleet_sessions.list", self._bearer)
+        self._assert_server_for_org_token("fleet_sessions.list")
         variables = omit_none(
             {"orgId": bigint(org_id), "appId": bigint(app_id) if app_id is not None else None}
         )

@@ -257,6 +257,10 @@ _LAZY: dict[str, str] = {
     "RediscoverResult": "crowdypy.reach",
     "UnreachableAddresses": "crowdypy.reach",
     "UnreachableEndpoint": "crowdypy.reach",
+    "address_key": "crowdypy.reach",
+    "UNREACHABLE_ADDRESSES_MAX": "crowdypy.reach",
+    "UNREACHABLE_ADDRESS_FORGET_MS": "crowdypy.reach",
+    "REDISCOVER_PROBE_TIMEOUT_MS": "crowdypy.rediscover",
 }
 _SUBMODULES = {
     "codecs",
@@ -849,6 +853,12 @@ if TYPE_CHECKING:
         generate_state as generate_state,
     )
     from crowdypy.reach import (
+        UNREACHABLE_ADDRESS_FORGET_MS as UNREACHABLE_ADDRESS_FORGET_MS,
+    )
+    from crowdypy.reach import (
+        UNREACHABLE_ADDRESSES_MAX as UNREACHABLE_ADDRESSES_MAX,
+    )
+    from crowdypy.reach import (
         RediscoverResult as RediscoverResult,
     )
     from crowdypy.reach import (
@@ -856,6 +866,12 @@ if TYPE_CHECKING:
     )
     from crowdypy.reach import (
         UnreachableEndpoint as UnreachableEndpoint,
+    )
+    from crowdypy.reach import (
+        address_key as address_key,
+    )
+    from crowdypy.rediscover import (
+        REDISCOVER_PROBE_TIMEOUT_MS as REDISCOVER_PROBE_TIMEOUT_MS,
     )
     from crowdypy.rediscover import (
         Endpoint as Endpoint,

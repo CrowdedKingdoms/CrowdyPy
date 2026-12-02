@@ -18,11 +18,19 @@ import time
 from dataclasses import dataclass
 
 __all__ = [
+    "UNREACHABLE_ADDRESSES_MAX",
+    "UNREACHABLE_ADDRESS_FORGET_MS",
     "RediscoverResult",
     "UnreachableAddresses",
     "UnreachableEndpoint",
     "address_key",
 ]
+
+
+#: How many addresses a client remembers it could not reach.
+UNREACHABLE_ADDRESSES_MAX = 8
+#: How long an address is remembered after it was last reported, in milliseconds.
+UNREACHABLE_ADDRESS_FORGET_MS = 5 * 60 * 1000
 
 
 def address_key(url: str | None) -> str:
@@ -75,10 +83,11 @@ class UnreachableAddresses:
     a few minutes ago may be a restarted instance now. Thread-safe. ``now_ms`` is a time in
     milliseconds on any monotonic clock; left out, it is this process's."""
 
-    #: How many addresses are remembered at once.
-    MAX_ADDRESSES = 8
-    #: How long an address is remembered after it was last reported, in milliseconds.
-    FORGET_AFTER_MS = 5 * 60 * 1000
+    #: How many addresses are remembered at once (:data:`UNREACHABLE_ADDRESSES_MAX`).
+    MAX_ADDRESSES = UNREACHABLE_ADDRESSES_MAX
+    #: How long an address is remembered after it was last reported, in milliseconds
+    #: (:data:`UNREACHABLE_ADDRESS_FORGET_MS`).
+    FORGET_AFTER_MS = UNREACHABLE_ADDRESS_FORGET_MS
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

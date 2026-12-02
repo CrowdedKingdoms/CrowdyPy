@@ -341,20 +341,51 @@ class ManagedPlayersAPI : public detail::AdminDomain {
     execUnwrapAsync(gen::managedPlayers::kDeleteManagedPlayersIsolatedDocument,
                     removeManyVars(orgId, externalIds), {}, std::move(cb));
   }
+  /// CrowdyJS 18.42.0's OrgManagedPlayerSettings document, as written: the generated one
+  /// with `fleetSessionsOpen`. It is written here (0.96.0) because the published schema this
+  /// SDK generates from does not carry that field yet; when it does the field goes into
+  /// operations/managedPlayers/ and settings() uses the generated document again (AGENTS.md).
+  static constexpr std::string_view kOrgManagedPlayerSettingsDocument =
+      R"gql(query OrgManagedPlayerSettings($orgId: BigInt!) {
+  orgManagedPlayerSettings(orgId: $orgId) {
+    orgId
+    enabled
+    maxPlayers
+    playerCount
+    mintsPerMinute
+    defaultSessionTtlSeconds
+    maxSessionTtlSeconds
+    fleetSessionsEnabled
+    maxFleetSessions
+    fleetSessionsOpen
+    maxFleetPlayers
+    termsVersion
+    termsUrl
+    termsAccepted
+    termsAcceptedVersion
+    termsAcceptedAt
+    termsAcceptedByUserId
+    viewerMayAcceptTerms
+  }
+})gql";
+
   /// Whether an operator turned managed players on for the organization, and its limits; its
   /// fleet limits (0.95.0, Application API v2.89.0): `fleetSessionsEnabled` (whether its game
   /// servers may open fleet sessions), `maxFleetSessions` (sessions held at once, over all
-  /// its apps) and `maxFleetPlayers` (players one session may carry); and
+  /// its apps) and `maxFleetPlayers` (players one session may carry); `fleetSessionsOpen`
+  /// (0.96.0): how many fleet sessions are open now, which fleetSessions().list() names; and
   /// where it stands on the Org-Managed Players Addendum (`termsVersion`, `termsUrl`,
   /// `termsAccepted`, the latest acceptance, and `viewerMayAcceptTerms`: whether the signed-in
   /// user is an admin of the organization who may accept it, in Studio).
+  ///
+  /// It selects `fleetSessionsOpen` since 0.96.0, so it needs Application API v2.95.0, as
+  /// CrowdyJS 18.42.0's does: an earlier API refuses the selection.
   graphql::Json settings(std::string_view orgId) const {
-    return execUnwrap(gen::managedPlayers::kOrgManagedPlayerSettingsIsolatedDocument,
-                      one("orgId", graphql::JVal(orgId)));
+    return execUnwrap(kOrgManagedPlayerSettingsDocument, one("orgId", graphql::JVal(orgId)));
   }
   void settingsAsync(std::string_view orgId, graphql::GraphQLCallback cb) const {
-    execUnwrapAsync(gen::managedPlayers::kOrgManagedPlayerSettingsIsolatedDocument,
-                    one("orgId", graphql::JVal(orgId)), {}, std::move(cb));
+    execUnwrapAsync(kOrgManagedPlayerSettingsDocument, one("orgId", graphql::JVal(orgId)), {},
+                    std::move(cb));
   }
   /// The organization's assertion signing keys, revoked ones included.
   graphql::Json signingKeys(std::string_view orgId) const {

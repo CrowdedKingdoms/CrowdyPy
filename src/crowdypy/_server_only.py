@@ -8,7 +8,6 @@ into a browser page. CrowdyJS makes the same check in ``src/server-only.ts``; no
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 
 from crowdypy.errors import CrowdyError
 
@@ -57,7 +56,7 @@ def assert_organization_server(what: str) -> None:
 
 
 def assert_organization_server_for_org_token(
-    what: str, bearer: Callable[[], str | None] | None
+    what: str, bearer: str | None, *, unknown: bool = False
 ) -> None:
     """For a call that takes an organization's org token or an organization admin's session
     (``fleet_sessions.list`` and ``fleet_sessions.close``): refuses, as
@@ -65,11 +64,10 @@ def assert_organization_server_for_org_token(
     is not a server's. An admin's session is what a page holds (Studio is one), so with any
     other bearer, or none, the call is made and the Application API decides.
 
-    ``bearer`` reads the token the request will carry. Without it the bearer is unknown, and
-    the call is refused as an org token's would be. CrowdyJS's
-    ``assertOrganizationServerForOrgToken``."""
-    if bearer is not None:
-        token = bearer()
-        if not isinstance(token, str) or not token.startswith(_ORG_TOKEN_PREFIX):
-            return
+    ``bearer`` is the token the request will carry, read from the transport that sends it
+    (``AsyncGraphQLClient.bearer()``), so the check and the request cannot disagree.
+    ``unknown`` says the transport could not say: the call is then refused as an org token's
+    would be. CrowdyJS's ``assertOrganizationServerForOrgToken``."""
+    if not unknown and (bearer is None or not bearer.startswith(_ORG_TOKEN_PREFIX)):
+        return
     assert_organization_server(what)

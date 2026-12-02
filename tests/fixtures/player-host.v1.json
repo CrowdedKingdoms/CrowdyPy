@@ -2,7 +2,7 @@
   "fixtureVersion": 1,
   "crowdyJs": {
     "version": "18.42.0",
-    "commit": "6de2fdc8c04557c428933585f39d16d7ec5ade65"
+    "commit": "eaf8792422536d63be50c33515dfdedb3d092140"
   },
   "errorCodes": [
     "AGENT_DISABLED",

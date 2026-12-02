@@ -136,6 +136,12 @@ class AsyncGraphQLClient:
     def get_endpoint(self) -> str:
         return self._endpoint
 
+    def bearer(self) -> str | None:
+        """The bearer token the next request will carry, or ``None`` when it will carry
+        none. It reads the session the requests read, so a check made on it (a call that
+        must not send an org token from a page) is a check on what is sent."""
+        return self._session.get_token()
+
     def set_endpoint(self, endpoint: str) -> None:
         """Point later requests at another instance (direct connect re-discovery). Requests
         already out keep the endpoint they were sent to."""

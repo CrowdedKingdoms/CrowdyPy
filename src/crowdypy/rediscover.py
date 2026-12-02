@@ -21,6 +21,7 @@ from crowdypy.graphql import graphql_endpoint
 
 __all__ = [
     "BOOTSTRAP_QUERY",
+    "REDISCOVER_PROBE_TIMEOUT_MS",
     "REDISCOVER_PROBE_TIMEOUT_S",
     "Endpoint",
     "MintCapablePortal",
@@ -34,6 +35,8 @@ __all__ = [
 #: timeout; the question is one small query, and the shared origin either answers it quickly
 #: or is in no state to say where to go. CrowdyCPP's probe waits the same.
 REDISCOVER_PROBE_TIMEOUT_S = 10.0
+#: :data:`REDISCOVER_PROBE_TIMEOUT_S` in milliseconds, as CrowdyJS names it.
+REDISCOVER_PROBE_TIMEOUT_MS = 10_000
 
 BOOTSTRAP_QUERY = (
     "query CrowdyPyRediscover($appId: BigInt!) {\n"

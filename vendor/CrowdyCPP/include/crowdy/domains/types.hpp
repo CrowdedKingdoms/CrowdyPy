@@ -351,4 +351,38 @@ struct FleetSessionResponse {
   }
 };
 
+/// One of an organization's open fleet sessions, as FleetSessionsAPI::list answers it
+/// (`fleetSessions`, 0.96.0, Application API v2.95.0). It carries no token: a session's
+/// token is given once, to the game server that opened it.
+struct FleetSessionListing {
+  /// The session's id (decimal string): what FleetSessionsAPI::close names it by.
+  std::string gameTokenId;
+  std::string appId;
+  /// The id of the org token that opened the session (decimal string); never the token.
+  /// Revoking that token ends every session it opened.
+  std::string orgTokenId;
+  /// How many players the session may carry at once.
+  int maxPlayers = 0;
+  /// ISO-8601: when the session was opened.
+  std::string openedAt;
+  /// ISO-8601: when it was opened or last refreshed. A game server refreshes its session
+  /// before it expires, so one whose refreshedAt is older than your servers' refresh
+  /// interval belongs to a server that has gone.
+  std::string refreshedAt;
+  /// ISO-8601: when the session ends unless it is refreshed first.
+  std::string expiresAt;
+
+  static FleetSessionListing fromJson(const graphql::Json& j) {
+    FleetSessionListing r;
+    r.gameTokenId = j["gameTokenId"].asBigIntString();
+    r.appId = j["appId"].asBigIntString();
+    r.orgTokenId = j["orgTokenId"].asBigIntString();
+    r.maxPlayers = static_cast<int>(j["maxPlayers"].asInt64());
+    r.openedAt = j["openedAt"].asString();
+    r.refreshedAt = j["refreshedAt"].asString();
+    r.expiresAt = j["expiresAt"].asString();
+    return r;
+  }
+};
+
 }  // namespace crowdy::domains
