@@ -27,7 +27,8 @@
 ///
 /// Every call here that answers an app token (mintAppToken, refresh, exchangeCode,
 /// completeEntry, exchangeManagedPlayerAssertion, signInWithMinecraft) selects
-/// AppTokenResponse::userId since 0.95.0, so those calls need Application API v2.90.0: an
+/// AppTokenResponse::userId since 0.95.0 and AppTokenResponse::playerPass since 0.97.1, so
+/// those calls need Application API v2.96.0 from 0.97.1 on (v2.90.0 through 0.97.0): an
 /// earlier API refuses the selection.
 namespace crowdy::domains {
 
@@ -78,11 +79,11 @@ struct MinecraftSignInParams {
 /// talks to an older Game API (pre v1.83.7) keeps its refresh working.
 inline constexpr const char* kRefreshWithoutServer =
     "mutation RefreshAppToken { refreshAppToken {"
-    " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }";
+    " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }";
 inline constexpr const char* kRefreshWithServer =
     "mutation RefreshAppToken($currentServer: CurrentServerInput) {"
     " refreshAppToken(currentServer: $currentServer) {"
-    " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason }"
+    " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason }"
     " authorizedServer { ip4 clientPort } } }";
 
 /// How long a refresh waits before it is sent again after one that got no answer, in
@@ -100,14 +101,14 @@ class PortalAPI : public DomainBase {
         crypto_(crypto) {}
 
   static constexpr std::string_view kAppTokenFields =
-      "token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason }";
+      "token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason }";
 
   /// What every org token starts with: an organization's server credential, never a device's.
   static constexpr std::string_view kOrgTokenPrefix = "cko_";
   static constexpr const char* kExchangeManagedPlayerAssertion =
       "mutation ExchangeManagedPlayerAssertion($input: ExchangeManagedPlayerAssertionInput!) {"
       " exchangeManagedPlayerAssertion(input: $input) {"
-      " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }";
+      " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }";
 
   /// Native/direct mint: exchange the identity session token for an
   /// app-scoped gameplay token. The token is NOT stored on this client —
@@ -130,7 +131,7 @@ class PortalAPI : public DomainBase {
     vars["input"]["appId"] = appId;
     return AppTokenResponse::fromJson(execUnwrap(
         "mutation MintAppToken($input: MintAppTokenInput!) { mintAppToken(input: $input) {"
-        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }",
+        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }",
         vars));
   }
 
@@ -140,7 +141,7 @@ class PortalAPI : public DomainBase {
     vars["input"]["appId"] = appId;
     execUnwrapAsync(
         "mutation MintAppToken($input: MintAppTokenInput!) { mintAppToken(input: $input) {"
-        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }",
+        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }",
         vars, {}, [cb = std::move(cb)](graphql::GraphQLOutcome out) mutable {
           AppTokenResponse value{};
           if (out.ok()) value = AppTokenResponse::fromJson(out.data);
@@ -213,17 +214,10 @@ class PortalAPI : public DomainBase {
     return refreshBlocking(kRefreshWithServer, vars, install);
   }
 
-  /// The PlayerPass document (0.97.0). It is written here because the published schema this
-  /// SDK generates from does not carry Application API v2.96.0 yet; it moves to
-  /// operations/portal/ when it does (AGENTS.md, "What to do when the published schema has
-  /// v2.96").
-  static constexpr std::string_view kPlayerPassDocument =
-      R"gql(query PlayerPass {
-  playerPass {
-    pass
-    expiresAt
-  }
-})gql";
+  /// The PlayerPass document, under the name 0.97.0 gave it. It is generated from
+  /// operations/portal/PlayerPass.graphql since 0.97.1 (0.97.0 wrote it out here while the
+  /// published schema did not carry `playerPass`).
+  static constexpr std::string_view kPlayerPassDocument = gen::portal::kPlayerPassDocument;
 
   /// A player pass for the app token this client holds (`playerPass`; 0.97.0, Application
   /// API v2.96.0, cks-minecraft-mod MC-35): for that token's player and app, expiring when
@@ -237,9 +231,13 @@ class PortalAPI : public DomainBase {
   /// ended is refused with the reason, as at sign-in. On a game server this is the
   /// per-player client it built from the player's app token.
   ///
-  /// CALL IT AFTER A MINT AND AFTER EACH REFRESH, then vouch with what it answers: a pass
-  /// expires with its token, and in 0.97.0 the token's own answer does not carry one
-  /// (AppTokenResponse::playerPass). An Application API before v2.96.0 refuses the field.
+  /// FOR A TOKEN IN HAND. Since 0.97.1 every call of this SDK that answers an app token
+  /// answers its pass as well (AppTokenResponse::playerPass), so a server that keeps those
+  /// answers does not need this. It is for a server that was given a player's token
+  /// without the answer the token came in. A pass expires with its token: after a refresh,
+  /// read the refresh's answer, or call this again with the new token. An Application API
+  /// before v2.96.0 refuses the field. APP_TOKEN_REQUIRED is read with
+  /// graphql::appTokenRequiredOf.
   PlayerPass playerPass() const {
     return PlayerPass::fromJson(execUnwrap(kPlayerPassDocument, graphql::JVal(), "PlayerPass"));
   }
@@ -319,7 +317,7 @@ class PortalAPI : public DomainBase {
     auto r = AppTokenResponse::fromJson(execUnwrap(
         "mutation ExchangePortalCode($input: ExchangePortalCodeInput!) {"
         " exchangePortalCode(input: $input) {"
-        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }",
+        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }",
         vars));
     if (!r.token.empty()) auth_->setToken(r.token);
     return r;
@@ -333,7 +331,7 @@ class PortalAPI : public DomainBase {
     execUnwrapAsync(
         "mutation ExchangePortalCode($input: ExchangePortalCodeInput!) {"
         " exchangePortalCode(input: $input) {"
-        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl runtimeGate { status reason } } }",
+        " token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl playerPass runtimeGate { status reason } } }",
         vars, {},
         [auth = auth_, cb = std::move(cb)](
             graphql::GraphQLOutcome out) mutable {

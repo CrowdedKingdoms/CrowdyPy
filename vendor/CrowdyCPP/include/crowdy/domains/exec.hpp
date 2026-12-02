@@ -10,6 +10,7 @@
 
 #include "crowdy/core/result.hpp"
 #include "crowdy/domains/domain_base.hpp"
+#include "crowdy/domains/types.hpp"
 #include "crowdy/graphql/dispatcher.hpp"
 #include "crowdy/generated/enums.hpp"
 #include "crowdy/generated/operations.hpp"
@@ -118,6 +119,7 @@ inline constexpr std::string_view kExecPassInvalidCode = "PASS_INVALID";
 /// The longest pass a gateway decodes, in bytes. A host ends the session of a vouch whose
 /// pass is longer, so ExecConnection::vouch refuses one without sending it.
 inline constexpr std::size_t kExecPlayerPassMaxBytes = 2048;
+static_assert(kExecPlayerPassMaxBytes == detail::kPassMaxBytes, "one bound for a pass, where it is read and where it is shown");
 
 /// Where a player connects, and the connect token for it (about a minute).
 struct ExecEndpoint {
@@ -145,9 +147,10 @@ struct ExecReply {
   bool platformBusy() const;
   /// A call-as was refused because the app requires the player's pass (`setCallAsPolicy`)
   /// and this connection holds none for the player that is still good (0.97.0, ck-exec
-  /// 0.27.0): `Denied`, the message starting `PASS_REQUIRED:`. No handler ran. Get the
-  /// player's pass (PortalAPI::playerPass with the player's app token), show it with
-  /// ExecConnection::vouch, then call again. Passes belong to a connection and expire with
+  /// 0.27.0): `Denied`, the message starting `PASS_REQUIRED:`. No handler ran. Take the
+  /// player's pass (AppTokenResponse::playerPass on the answer the player's token came in,
+  /// or PortalAPI::playerPass for a token in hand), show it with ExecConnection::vouch,
+  /// then call again. Passes belong to a connection and expire with
   /// the app token they came with, so this is also what a call-as answers after a
   /// reconnect or once the pass has run out.
   bool passRequired() const;
@@ -297,8 +300,9 @@ class ExecConnection {
               const graphql::JVal& args, ExecReplyCallback done, long timeoutMs = 0);
   /// Show a player's pass on a server connection (client frame 0x06; 0.97.0, ck-exec
   /// 0.27.0, cks-minecraft-mod MC-35). A pass is the Application API's signed statement
-  /// that this player is signed in to this app (PortalAPI::playerPass, Application API
-  /// v2.96.0). An app that requires a pass (ExecAPI::setCallAsPolicy) refuses a `callAs`
+  /// that this player is signed in to this app (AppTokenResponse::playerPass on every
+  /// answer that carries an app token, or PortalAPI::playerPass for a token in hand;
+  /// Application API v2.96.0). An app that requires a pass (ExecAPI::setCallAsPolicy) refuses a `callAs`
   /// for a player whose pass this connection has not been shown: holding the org token is
   /// then not enough to act in the app's hubs as a player with an account of their own.
   /// `player` is the player's user id, as for `callAs`, and `pass` is sent as it was
@@ -321,7 +325,7 @@ class ExecConnection {
   /// - After a reconnect the new connection has been shown nothing: vouch again for every
   ///   player the server acts for (`onReconnect` says when).
   /// - After each refresh of the player's app token the earlier pass runs out with the
-  ///   earlier token: get the new token's pass and vouch again. A later vouch for the same
+  ///   earlier token: vouch again with the pass the refresh answered. A later vouch for the same
   ///   player replaces the earlier one.
   /// - A vouch caught by a lost connection is NOT sent again, unlike a call: `done` fires
   ///   `Unavailable`. The connection that follows needs every pass anyway, and a second
@@ -848,24 +852,13 @@ class ExecAPI : public DomainBase {
   graphql::Json setEnabled(std::string appId, bool enabled, std::string nodeType = {}) const;
   void setEnabledAsync(std::string appId, bool enabled, std::string nodeType, graphql::GraphQLCallback done) const;
 
-  /// The ExecCallAsPolicy and SetExecCallAsPolicy documents (0.97.0). They are written here
-  /// because the published schema this SDK generates from does not carry Application API
-  /// v2.96.0 yet; they move to operations/exec/ when it does (AGENTS.md, "What to do when
-  /// the published schema has v2.96").
+  /// The ExecCallAsPolicy and SetExecCallAsPolicy documents, under the names 0.97.0 gave
+  /// them. They are generated from operations/exec/Exec.graphql since 0.97.1 (0.97.0 wrote
+  /// them out here while the published schema did not carry Application API v2.96.0).
   static constexpr std::string_view kExecCallAsPolicyDocument =
-      R"gql(query ExecCallAsPolicy($appId: BigInt!) {
-  execCallAsPolicy(appId: $appId) {
-    appId
-    requiresPass
-  }
-})gql";
+      gen::exec::kExecCallAsPolicyIsolatedDocument;
   static constexpr std::string_view kSetExecCallAsPolicyDocument =
-      R"gql(mutation SetExecCallAsPolicy($input: SetExecCallAsPolicyInput!) {
-  setExecCallAsPolicy(input: $input) {
-    appId
-    requiresPass
-  }
-})gql";
+      gen::exec::kSetExecCallAsPolicyIsolatedDocument;
   /// Whether a hub call the app's game server makes for a player needs that player's pass
   /// (`execCallAsPolicy`; 0.97.0, Application API v2.96.0): `{ appId, requiresPass }`.
   /// `requiresPass` is false for an app that has not chosen and for one with no hubs

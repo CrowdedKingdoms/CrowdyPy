@@ -1614,21 +1614,23 @@ void ExecAPI::setEnabledAsync(std::string appId, bool enabled, std::string nodeT
 }
 
 graphql::Json ExecAPI::callAsPolicy(std::string appId) const {
-  return exec(kExecCallAsPolicyDocument, "execCallAsPolicy", appVariables(appId), "ExecCallAsPolicy");
+  return exec(kExecCallAsPolicyDocument, "execCallAsPolicy", appVariables(appId),
+              gen::exec::kExecCallAsPolicyOperationName);
 }
 
 void ExecAPI::callAsPolicyAsync(std::string appId, graphql::GraphQLCallback done) const {
-  execAsync(kExecCallAsPolicyDocument, "execCallAsPolicy", appVariables(appId), "ExecCallAsPolicy", std::move(done));
+  execAsync(kExecCallAsPolicyDocument, "execCallAsPolicy", appVariables(appId),
+            gen::exec::kExecCallAsPolicyOperationName, std::move(done));
 }
 
 graphql::Json ExecAPI::setCallAsPolicy(std::string appId, bool requiresPass) const {
   return exec(kSetExecCallAsPolicyDocument, "setExecCallAsPolicy", callAsPolicyInput(appId, requiresPass),
-              "SetExecCallAsPolicy");
+              gen::exec::kSetExecCallAsPolicyOperationName);
 }
 
 void ExecAPI::setCallAsPolicyAsync(std::string appId, bool requiresPass, graphql::GraphQLCallback done) const {
   execAsync(kSetExecCallAsPolicyDocument, "setExecCallAsPolicy", callAsPolicyInput(appId, requiresPass),
-            "SetExecCallAsPolicy", std::move(done));
+            gen::exec::kSetExecCallAsPolicyOperationName, std::move(done));
 }
 
 graphql::Json ExecAPI::restartType(std::string appId, std::string nodeType) const {

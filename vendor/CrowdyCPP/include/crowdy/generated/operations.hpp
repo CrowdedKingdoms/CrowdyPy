@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: f089dccb9775f077541604018f59fbd83c50db2a31ecba4c7e58a31fc617eebe
-// operations sha256: b6cdeca550058b09c6174aa9e4ea0ebb553a68db4f892e2efdca3ac846194f3f
+// schema.gql sha256: dff279bb041e435d1888f107f02e5ce5e6d99e722d0393a99a072981433edf81
+// operations sha256: d2aeea50b9dd7d9cd6e375ff5f8dc37423c325d6fd3779ab5a9b9bf299e77c15
 
 #pragma once
 
@@ -5110,6 +5110,20 @@ mutation ExecActivateVersion($appId: BigInt!, $version: Int!) {
   }
 }
 
+query ExecCallAsPolicy($appId: BigInt!) {
+  execCallAsPolicy(appId: $appId) {
+    appId
+    requiresPass
+  }
+}
+
+mutation SetExecCallAsPolicy($input: SetExecCallAsPolicyInput!) {
+  setExecCallAsPolicy(input: $input) {
+    appId
+    requiresPass
+  }
+}
+
 mutation ExecSetEnabled($appId: BigInt!, $enabled: Boolean!, $nodeType: String) {
   execSetEnabled(appId: $appId, enabled: $enabled, nodeType: $nodeType) {
     ...ExecAppStatusFields
@@ -5633,6 +5647,20 @@ fragment ExecAppStatusFields on ExecAppStatus {
   reservedMb
 })gql";
 inline constexpr std::string_view kExecActivateVersionOperationName = "ExecActivateVersion";
+inline constexpr std::string_view kExecCallAsPolicyIsolatedDocument = R"gql(query ExecCallAsPolicy($appId: BigInt!) {
+  execCallAsPolicy(appId: $appId) {
+    appId
+    requiresPass
+  }
+})gql";
+inline constexpr std::string_view kExecCallAsPolicyOperationName = "ExecCallAsPolicy";
+inline constexpr std::string_view kSetExecCallAsPolicyIsolatedDocument = R"gql(mutation SetExecCallAsPolicy($input: SetExecCallAsPolicyInput!) {
+  setExecCallAsPolicy(input: $input) {
+    appId
+    requiresPass
+  }
+})gql";
+inline constexpr std::string_view kSetExecCallAsPolicyOperationName = "SetExecCallAsPolicy";
 inline constexpr std::string_view kExecSetEnabledIsolatedDocument = R"gql(mutation ExecSetEnabled($appId: BigInt!, $enabled: Boolean!, $nodeType: String) {
   execSetEnabled(appId: $appId, enabled: $enabled, nodeType: $nodeType) {
     ...ExecAppStatusFields
@@ -6199,6 +6227,8 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "ExecAppStatus") return kExecAppStatusIsolatedDocument;
   if (operationName == "OrgComputeCeiling") return kOrgComputeCeilingIsolatedDocument;
   if (operationName == "ExecActivateVersion") return kExecActivateVersionIsolatedDocument;
+  if (operationName == "ExecCallAsPolicy") return kExecCallAsPolicyIsolatedDocument;
+  if (operationName == "SetExecCallAsPolicy") return kSetExecCallAsPolicyIsolatedDocument;
   if (operationName == "ExecSetEnabled") return kExecSetEnabledIsolatedDocument;
   if (operationName == "ExecRestartType") return kExecRestartTypeIsolatedDocument;
   if (operationName == "ExecStarters") return kExecStartersIsolatedDocument;
@@ -9176,6 +9206,7 @@ mutation SignInWithMinecraft($input: SignInWithMinecraftInput!) {
     gameApiWsUrl: applicationApiWsUrl
     discoveryUrl
     launchUrl
+    playerPass
     runtimeGate {
       status
       reason
@@ -9202,6 +9233,7 @@ inline constexpr std::string_view kSignInWithMinecraftIsolatedDocument = R"gql(m
     gameApiWsUrl: applicationApiWsUrl
     discoveryUrl
     launchUrl
+    playerPass
     runtimeGate {
       status
       reason
@@ -9210,9 +9242,25 @@ inline constexpr std::string_view kSignInWithMinecraftIsolatedDocument = R"gql(m
 })gql";
 inline constexpr std::string_view kSignInWithMinecraftOperationName = "SignInWithMinecraft";
 
+/// portal/PlayerPass.graphql
+inline constexpr std::string_view kPlayerPassDocument = R"gql(query PlayerPass {
+  playerPass {
+    pass
+    expiresAt
+  }
+})gql";
+inline constexpr std::string_view kPlayerPassIsolatedDocument = R"gql(query PlayerPass {
+  playerPass {
+    pass
+    expiresAt
+  }
+})gql";
+inline constexpr std::string_view kPlayerPassOperationName = "PlayerPass";
+
 inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "MinecraftChallenge") return kMinecraftChallengeIsolatedDocument;
   if (operationName == "SignInWithMinecraft") return kSignInWithMinecraftIsolatedDocument;
+  if (operationName == "PlayerPass") return kPlayerPassIsolatedDocument;
   return {};
 }
 

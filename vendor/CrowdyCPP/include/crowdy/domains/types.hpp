@@ -101,6 +101,23 @@ inline bool isAppPaused(const std::optional<AppRuntimeGate>& gate) {
   return gate.has_value() && gate->status != "ACTIVE";
 }
 
+namespace detail {
+
+/// The longest pass a hub server reads (ExecConnection::vouch refuses a longer one).
+inline constexpr std::size_t kPassMaxBytes = 2048;
+
+/// A pass as an answer carried it, or absent. A pass is a string of 1 to kPassMaxBytes
+/// bytes: null, a missing field, a value of another type, an empty string and a longer one
+/// are all "no pass", so `has_value()` never says there is a pass that cannot be shown.
+inline NullableString passOrAbsent(const graphql::Json& value) {
+  if (!value.ok() || !value.isString()) return {};
+  std::string pass = value.asString();
+  if (pass.empty() || pass.size() > kPassMaxBytes) return {};
+  return NullableString(std::move(pass));
+}
+
+}  // namespace detail
+
 /// Result of portal.mintAppToken / exchangeCode / refresh.
 struct AppTokenResponse {
   std::string token;        ///< 64-char app-scoped token (also the UDP HMAC key)
@@ -109,6 +126,7 @@ struct AppTokenResponse {
   /// (0.95.0, Application API v2.90.0). A game server that signs a player in reads the
   /// player here and makes no `me` call. Every call that answers an app token selects it,
   /// so those calls need Application API v2.90.0: an earlier API refuses the selection.
+  /// (Since 0.97.1 they also select `playerPass`, below, which needs v2.96.0.)
   std::string userId;
   std::string appId;
   std::string expiresAt;    ///< ISO-8601; empty when non-expiring
@@ -136,13 +154,15 @@ struct AppTokenResponse {
     return !authorizedServerIp4.empty() && authorizedServerClientPort > 0;
   }
   /// The player pass that came with the token (`playerPass`, Application API v2.96.0): see
-  /// PlayerPass. NULL FROM THIS SDK'S OWN CALLS IN 0.97.0. The calls that answer an app
-  /// token (mintAppToken, refresh, exchangeCode and the rest) do not select the field yet:
-  /// an Application API before v2.96.0 refuses a selection it does not know, and that
-  /// would fail every sign-in and refresh there. Until a later release selects it, get a
-  /// pass with PortalAPI::playerPass() after a mint and after each refresh. It is read here
-  /// when the answer carries it, so an answer you parse from a document of your own that
-  /// selects `playerPass` fills it.
+  /// PlayerPass. An organization's game server shows it on its hub connection
+  /// (ExecConnection::vouch). It expires when the token does, and each refresh answers a
+  /// new one. Null when hubs are not set up on the tier.
+  ///
+  /// Every call of this SDK that answers an app token selects it since 0.97.1
+  /// (mintAppToken, exchangeCode and completeEntry, refresh, exchangeManagedPlayerAssertion,
+  /// signInWithMinecraft), so THOSE CALLS NEED APPLICATION API v2.96.0 FROM 0.97.1 ON: an
+  /// earlier Application API refuses the selection. In 0.97.0 they did not select it and
+  /// this was null. Keep it on your servers, and do not log it.
   NullableString playerPass;
 
   /// Checked migration helper for the native UDP int64 wire tail.
@@ -175,7 +195,7 @@ struct AppTokenResponse {
       r.authorizedServerIp4 = srv["ip4"].asString();
       r.authorizedServerClientPort = static_cast<int>(srv["clientPort"].asInt64());
     }
-    r.playerPass = NullableString::fromJson(j["playerPass"]);
+    r.playerPass = detail::passOrAbsent(j["playerPass"]);
     return r;
   }
 };
@@ -197,8 +217,8 @@ struct PlayerPass {
 
   static PlayerPass fromJson(const graphql::Json& j) {
     PlayerPass r;
-    r.pass = j["pass"].asString();
-    r.expiresAt = j["expiresAt"].asString();
+    r.pass = detail::passOrAbsent(j["pass"]).valueOrEmpty();
+    if (j["expiresAt"].isString()) r.expiresAt = j["expiresAt"].asString();
     return r;
   }
 };
