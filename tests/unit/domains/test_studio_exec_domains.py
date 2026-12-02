@@ -156,6 +156,8 @@ PORTED: dict[type, set[str]] = {
         "endpoint_stats",
         "status",
         "org_compute_ceiling",
+        "call_as_policy",
+        "set_call_as_policy",
         "activate_version",
         "set_enabled",
         "restart_type",

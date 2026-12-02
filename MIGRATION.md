@@ -3,6 +3,80 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.43.0
+
+The player pass, for an organization's game server that makes hub calls for players. Vendors CrowdyCPP 0.97.1
+and syncs CrowdyJS 18.43.0's schema and operations. It follows Application API v2.96.0 and ck-exec 0.27.0, which
+have been on dev, test, and prod since December 2, 2026. The pass is proven live on dev with CrowdyJS and
+CrowdyCPP. This SDK's live suite has a step for it that has not run yet.
+
+**One change needs a server release:** every call that answers an app token now selects `playerPass`, so
+`portal.mint_app_token`, `exchange_code`, `refresh`, `exchange_managed_player_assertion`, and
+`sign_in_with_minecraft` need Application API v2.96.0. An older API refuses them with a GraphQL validation error.
+Through 0.42.1 those calls needed v2.90.0. `portal.player_pass`, `exec.call_as_policy`, and
+`exec.set_call_as_policy` need v2.96.0 too, and `vouch` and the setting need ck-exec 0.27.0 on the hub servers.
+Your code needs no change, and nothing else behaves differently until you call `vouch`.
+
+A call a game server makes for a player (`call_as`) names the player, and until now nothing checked the name.
+A pass is a short signed statement from the Application API: this player is signed in to this app. A game
+server shows a player's pass on its hub connection, and an app can choose to take a call for a player only with
+that player's pass.
+
+What is new:
+
+- **`hubs.vouch(player, pass_)`** shows a player's pass on a server connection (`exec.connect_as_server`), on
+  the async connection and on the blocking one. It sends client frame `0x06` and returns an `ExecVouchReply`:
+  `ok` when the pass was taken, otherwise the refusal, with `status`, `message`, `pass_invalid()`, and `error`
+  (the `CrowdyExecError` a call would raise). It raises only when no reply came, `Denied` on a connection that
+  is not a server's, and `ValueError` before anything is sent for a pass that is empty or longer than 2,048
+  bytes (`EXEC_PASS_MAX_BYTES`).
+- **The SDK never vouches by itself.** A hub server before ck-exec 0.27.0 ends a session that sends a frame it
+  does not know. Call `vouch` only where the hub servers run ck-exec 0.27.0 or later.
+- **A pass belongs to the connection it was shown on.** Vouch again after a reconnect (`on_reconnect`), and
+  after each refresh of the player's token, which answers a new pass. A later vouch for the same player replaces
+  the earlier one. A vouch costs 4 calls of the connection's call limit.
+- **`CrowdyExecError.pass_required()` and `pass_invalid()`** read the two refusals. `pass_required()` is true
+  for a `call_as` that was refused because the app takes a call for a player only with the player's pass and
+  the connection holds none that is live: vouch, then call again. `pass_invalid()` is true for a pass that was
+  not taken: it expired, or it is for another player, another app, or another organization. Both are `Denied`
+  replies whose text starts `PASS_REQUIRED: ` or `PASS_INVALID: `.
+- **`ExecVouch`** is the frame (`rid`, `player`, `pass_`), encoded by `encode_exec_frame`. Its repr never shows
+  the pass, and no message does.
+
+- **`AppTokenResponse.player_pass`** is the pass for the token's player and app, on every call that answers an
+  app token. It expires when that token does, and each refresh answers a new one. It is `None` when hubs are not
+  set up on the tier, and for an answer you were given that did not select it (`adopt_app_token`).
+- **`portal.player_pass()`** answers a `PlayerPass` (`pass_`, `expires_at`) for the app token the client holds
+  (`playerPass`). It is for a game server that was given a player's token without the answer the token came in.
+  The bearer is the player's app token: the SDK sends whatever token the client holds, and the Application API
+  refuses a session token `APP_TOKEN_REQUIRED` (`app_token_required_of`, `APP_TOKEN_REQUIRED_CODE`) and an org
+  token `ORG_TOKEN_NOT_ALLOWED`. `pass` is a Python keyword, so the attribute is `pass_`.
+- **`exec.call_as_policy(app_id)` and `exec.set_call_as_policy(app_id, requires_pass)`** read and set an app's
+  choice of whether a call for a player needs that player's pass. Both answer an `ExecCallAsPolicy` (`app_id`,
+  `requires_pass`) and need `manage_apps` on the app, with a person's session: an org token and an app token are
+  refused, so a server's credential cannot switch the requirement off. Turn it on after your servers vouch. The
+  change reaches the hubs within about a minute and needs no deploy. Turning it on is refused `FEATURE_DISABLED`
+  where the hub servers do not check passes yet, and `NOT_FOUND` for an app with no hubs deployed.
+  `set_call_as_policy` raises `TypeError` before any request for a `requires_pass` that is not a `bool`.
+- **A pass is a string of 1 to 2,048 bytes, or there is none.** A `playerPass` that is null, missing, of another
+  type, empty, or longer is read as `None`, in a token answer and in `PlayerPass.pass_`. So
+  `answer.player_pass is not None` means there is a pass a hub server can read, and a pass that is no pass never
+  fails the sign-in it came with.
+- **No repr and no message shows a pass.** The repr of a `PlayerPass` shows `pass_=<redacted>`, and the repr of
+  an `AppTokenResponse` shows neither its token nor its pass.
+- **A pretty printer is shown no token and no pass.** `rich` asks a value for its fields, whatever its repr
+  says, and until 0.43.0 that showed the token of an `AppTokenResponse`, an `AuthResponse`, a
+  `FleetSessionAnswer`, and an `ExecEndpoint`. Each now answers `<redacted>` for its token and its pass. The repr
+  of a `TokenMaterial` showed its token, and now redacts it. If you print these values with `rich`, log
+  tracebacks that show locals, or log a `TokenMaterial`, check what your earlier logs hold.
+
+New names on the package: `PlayerPass`, `ExecCallAsPolicy`, `ExecVouchReply`, `EXEC_PASS_REQUIRED`,
+`EXEC_PASS_INVALID`, `EXEC_PASS_MAX_BYTES`, `APP_TOKEN_REQUIRED_CODE`, and `app_token_required_of`.
+
+What is not in this release:
+
+- **A sign-out does not end a pass.** A pass stays good until its expiry, 30 minutes at most.
+
 ## 0.42.1
 
 0.42.0 with CrowdyCPP 0.96.1 vendored in place of 0.96.0. It needs what 0.42.0 needs, and your code needs no

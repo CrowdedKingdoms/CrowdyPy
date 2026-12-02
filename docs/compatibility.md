@@ -5,7 +5,7 @@ are in `pyproject.toml` (`[project].version`, `[tool.crowdypy.crowdyjs]`,
 `[tool.crowdypy.crowdycpp]`); `tests/unit/test_release_versions.py` refuses this page when
 its version disagrees.
 
-- CrowdyPy `0.42.1`
+- CrowdyPy `0.43.0`
 - API surface: CrowdyJS (the pinned version and commit in `pyproject.toml`); the generated
   `docs/parity-matrix.md` lists every covered method, every native equivalent and every
   browser exclusion with its reason. The gate is strict: there are no portable gaps, and a
@@ -34,6 +34,15 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
+- 0.43.0 selects `playerPass` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
+  `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API
+  v2.96.0; through 0.42.1 they needed v2.90.0. `portal.player_pass`, `exec.call_as_policy`, and
+  `exec.set_call_as_policy` need v2.96.0 too. An older Application API answers these with a GraphQL validation
+  error. `vouch` needs hub servers on ck-exec 0.27.0 or later: an earlier one ends a session that sends the
+  frame, so the SDK never sends it by itself. The app's setting that makes call-as need a pass needs both, and
+  `pass_required()` and `pass_invalid()` read what ck-exec 0.27.0 answers. Application API v2.96.0 and ck-exec
+  0.27.0 have been on dev, test, and prod since December 2, 2026. The pass is proven live on dev with CrowdyJS
+  and CrowdyCPP; this SDK's live suite has not run it yet (`docs/e2e-coverage.md`).
 - 0.42.1 needs what 0.42.0 needs, and nothing more. It vendors CrowdyCPP 0.96.1 where 0.42.0 vendors 0.96.0, and
   it is the 0.42 release for test and prod: 0.42.0 stayed on dev. Application API v2.95.1 has been on dev and
   test since December 1, 2026, and on prod since December 2, 2026.

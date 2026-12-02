@@ -24,7 +24,7 @@ from crowdypy._operation import inline_operation
 from crowdypy.auth_state import AuthState
 from crowdypy.domains._base import Domain, omit_none
 from crowdypy.graphql import AsyncGraphQLClient
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, redacted_rich_repr
 
 __all__ = [
     "AuthAPI",
@@ -56,6 +56,9 @@ class AuthResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
 
     def __repr__(self) -> str:
         return f"AuthResponse(user={self.user!r}, game_token_id={self.game_token_id!r}, token=<redacted>)"
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("token",))
 
 
 class UserIdentity(msgspec.Struct, rename="camel", frozen=True, kw_only=True):

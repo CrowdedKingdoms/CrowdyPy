@@ -25,7 +25,7 @@ from crowdypy._operation import inline_operation
 from crowdypy.auth_state import AuthState
 from crowdypy._sync.domains._base import Domain, omit_none
 from crowdypy._sync.graphql import GraphQLClient
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, redacted_rich_repr
 from crowdypy.domains.auth import AuthResponse, AuthUser, PlayerAge, UserIdentity  # one class in both clients
 
 __all__ = [

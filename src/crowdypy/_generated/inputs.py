@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: 26a506378efddb6cc737b38b7ebae1b3ea02d1be76affd79682e85271637650a
+schema.gql sha256: 9f466f4f63c2ede4f9016a9e0af780df0814edc3e255059c8ec0b063f185c292
 """
 
 from __future__ import annotations
@@ -1081,6 +1081,12 @@ class SetCrowdyStudioProviderConsentInput(msgspec.Struct, kw_only=True, omit_def
     consented: bool
 
 
+class SetExecCallAsPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'requires_pass': 'requiresPass'}):
+    "An app's choice of whether a hub call a game server makes for a player needs that player's pass."
+    app_id: str
+    requires_pass: bool
+
+
 class SetFreeTierCardRequirementInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'required_from': 'requiredFrom', 'existing_organization_grace_days': 'existingOrganizationGraceDays', 'new_organization_grace_days': 'newOrganizationGraceDays'}):
     'A change to the free-tier card requirement: its start, off, the grace for organizations created before the start, or the grace every organization has from its creation.'
     required_from: str | None | UnsetType = UNSET
@@ -1611,6 +1617,7 @@ __all__ = [
     'SetCrowdyStudioLibraryFileArchivedInput',
     'SetCrowdyStudioProjectArchivedInput',
     'SetCrowdyStudioProviderConsentInput',
+    'SetExecCallAsPolicyInput',
     'SetFreeTierCardRequirementInput',
     'SetFreeTierLevelsInput',
     'SetGridOpenPermissionsInput',

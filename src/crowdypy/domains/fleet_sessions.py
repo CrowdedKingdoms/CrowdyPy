@@ -73,7 +73,7 @@ from crowdypy._server_only import (
     assert_organization_server_for_org_token,
 )
 from crowdypy.domains._base import Domain, omit_none
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, redacted_rich_repr
 
 __all__ = [
     "FleetServer",
@@ -124,6 +124,9 @@ class FleetSessionAnswer(msgspec.Struct, rename="camel", frozen=True, kw_only=Tr
             f"expires_at={self.expires_at!r}, max_players={self.max_players!r}, "
             f"server={self.server!r}, token=<redacted>)"
         )
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("token",))
 
 
 class FleetSessionListing(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
