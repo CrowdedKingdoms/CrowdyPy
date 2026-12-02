@@ -235,8 +235,8 @@ async def test_a_refused_address_is_logged_once(caplog: pytest.LogCaptureFixture
     with caplog.at_level(logging.WARNING, logger="crowdypy"):
         for _ in range(4):
             await client.portal.refresh()
-        assert client.follow_refresh_answer({"applicationApiUrl": named}) is False
-        assert client.follow_refresh_answer({"applicationApiUrl": named}) is False
+        assert client.follow_refresh_address({"applicationApiUrl": named}) is False
+        assert client.follow_refresh_address({"applicationApiUrl": named}) is False
     said = [r.getMessage() for r in caplog.records if "refused to follow" in r.getMessage()]
     assert len(said) == 2, "once for each address"
     assert "not https or wss" in said[0]
@@ -256,7 +256,7 @@ def test_the_blocking_client_asks_the_same_rule() -> None:
     client.set_token(TOKEN)
     client.portal.refresh()
     assert client.graphql_endpoint == f"{SECURE}/graphql"
-    assert client.follow_refresh_answer({"applicationApiUrl": "https://ck-2.example.test"})
+    assert client.follow_refresh_address({"applicationApiUrl": "https://ck-2.example.test"})
     assert client.graphql_endpoint == "https://ck-2.example.test/graphql"
     client.close()
 

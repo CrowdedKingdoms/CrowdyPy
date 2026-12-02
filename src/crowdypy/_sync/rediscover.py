@@ -97,6 +97,7 @@ def create_bootstrap_rediscover(
     app_id: str | None = None,
     http_client: httpx.Client | None = None,
     timeout: float = REDISCOVER_PROBE_TIMEOUT_S,
+    connect_timeout: float = 5.0,
     logger: logging.Logger | None = None,
 ) -> RediscoverFn:
     """Re-discover by asking the discovery origin's ``gameClientBootstrap``.
@@ -109,6 +110,11 @@ def create_bootstrap_rediscover(
     endpoint = graphql_endpoint(discovery_url) or discovery_url
     pinned_app_id = app_id
     warned_no_app_id = False
+    # Connecting waits ``connect_timeout`` at most, apart from the whole question's
+    # ``timeout`` (0 sets none of its own).
+    waits = httpx.Timeout(
+        timeout, connect=min(timeout, connect_timeout) if connect_timeout > 0 else timeout
+    )
 
     def rediscover(app_id: str | None) -> Endpoint | None:
         nonlocal warned_no_app_id
@@ -139,7 +145,7 @@ def create_bootstrap_rediscover(
                     endpoint,
                     content=body,
                     headers=headers,
-                    timeout=timeout,
+                    timeout=waits,
                     follow_redirects=False,
                 )
             else:
@@ -148,7 +154,7 @@ def create_bootstrap_rediscover(
                         endpoint,
                         content=body,
                         headers=headers,
-                        timeout=timeout,
+                        timeout=waits,
                         follow_redirects=False,
                     )
             if response.status_code < 200 or response.status_code >= 300:

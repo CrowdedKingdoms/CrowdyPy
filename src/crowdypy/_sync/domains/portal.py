@@ -524,7 +524,7 @@ class PortalAPI(Domain):
         **The client's requests follow the address the answer names** (0.42.0, for
         Application API v2.95.1 and later). On ``client.portal`` the answer's
         ``application_api_url`` becomes the endpoint of the client's next request when it
-        names another address than the one in use (``client.follow_refresh_answer``). From
+        names another address than the one in use (``client.follow_refresh_address``). From
         v2.95.1 a refresh is answered with the address of the instance that answered it while
         that instance stays in service, so the two differ only when that instance is about
         to be removed, or when the call went through the shared origin.

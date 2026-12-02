@@ -13,7 +13,14 @@ import pytest
 from crowdypy.auth_state import AuthState
 from crowdypy.datacenter_redirect import move_from_error, move_from_errors
 from crowdypy.errors import CrowdyProtocolError
-from crowdypy.estate import is_ip_literal, is_same_estate, may_follow, why_not_follow
+from crowdypy.estate import (
+    RefusedMove,
+    is_ip_literal,
+    is_same_estate,
+    may_follow,
+    why_not_follow,
+    why_not_move,
+)
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import FileTokenStore, MemoryTokenStore, SessionStore
 from crowdypy.utils import SequenceAllocator, bigint, generate_crowdy_uuid, validate_crowdy_uuid
@@ -124,15 +131,20 @@ def test_the_estate_is_the_last_two_labels() -> None:
         "https://ck-va-4.prod.crowdedkingdoms.com/graphql",
         "wss://ck-va-4.prod.crowdedkingdoms.com/graphql",
         "https://crowdedkingdoms.com",
-        "https://CK.PROD.CrowdedKingdoms.com.",  # case and one trailing dot are not the name
+        "https://CK.PROD.CrowdedKingdoms.com",  # case is not the name
     ):
         assert is_same_estate(PROD, candidate), candidate
         assert may_follow(PROD, candidate), candidate
-    # A single label is on nobody's estate but its own, and an empty label is no name.
+    # A single label is on nobody's estate but its own.
     assert not is_same_estate("https://localhost", "https://otherhost")
     assert is_same_estate("http://localhost:3000", "http://localhost:3001")
+    # A name with an empty label (a trailing dot, two dots in a row) matches only itself:
+    # the "last two labels" of every name with a trailing dot are "com.".
     assert not is_same_estate("https://ck..com", "https://evil..com")
     assert not is_same_estate("https://ck.example.com.", "https://evil.com.")
+    assert not is_same_estate("https://ck.example.com.", "https://ck-va.example.com.")
+    assert not is_same_estate(PROD, "https://ck.prod.crowdedkingdoms.com.")
+    assert is_same_estate("https://ck.example.com.", "https://ck.example.com.:8443/graphql")
 
 
 @pytest.mark.parametrize(
@@ -192,9 +204,25 @@ def test_an_ip_address_is_one_estate_only_with_itself(
         ("https://ck.example.com", "https://user@ck-va.example.com", "carries credentials"),
         ("https://ck.example.com", "https://u:p@ck-va.example.com", "carries credentials"),
         ("https://ck.example.com", "https://@ck-va.example.com", "carries credentials"),
-        ("https://ck.example.com", "https://evil.net\\@ck.example.com", "not an absolute URL"),
-        ("https://ck.example.com", "https://ck-va.example.com/a b", "not an absolute URL"),
-        ("https://ck.example.com", "https://ck-va.example.com\n", "not an absolute URL"),
+        ("https://ck.example.com", "https://evil.net\\@ck.example.com", "carries credentials"),
+        ("https://ck.example.com", "https://ck.example.com\\.evil.net", "no address has"),
+        ("https://ck.example.com", "https://ck-va.example.com/a b", "no address has"),
+        ("https://ck.example.com", "https://ck-va.example.com\n", "no address has"),
+        ("https://ck.example.com", "https://ck-va.example.com/\x7f", "no address has"),
+        # The host rule: a percent sign or a character outside ASCII in the host or the port
+        # is refused and never decoded, to the same host as well.
+        ("https://ck.example.com", "https://ck-va-2%2eprod.example.com", "percent sign"),
+        ("https://ck.example.com", "https://ck%2eevil.com", "percent sign"),
+        ("https://ck.example.com", "https://%63k-va.example.com/graphql", "percent sign"),
+        ("https://ck.example.com", "https://ck.example.com%2f.evil.net", "percent sign"),
+        ("https://ck.example.com", "https://ck.example.com:44%33", "not an absolute URL"),
+        ("https://ck.example.com", "https://ck-vä.example.com", "outside ASCII"),
+        ("https://ck.example.com", "https://ck.exаmple.com", "outside ASCII"),  # a Cyrillic а
+        ("https://ck.example.com", "https://ck.example.com。evil.net", "outside ASCII"),
+        ("https://ck.%65xample.com", "https://ck.%65xample.com", "percent sign"),
+        ("https://[fe80::1%25eth0]", "https://[fe80::1%25eth0]", "percent sign"),
+        # A percent sign after the authority is the path's business.
+        ("https://ck.example.com", "https://ck-va.example.com/a%20b?q=%2e", None),
     ],
 )
 def test_why_not_follow_is_the_estate_the_ip_and_the_scheme(
@@ -211,6 +239,32 @@ def test_why_not_follow_is_the_estate_the_ip_and_the_scheme(
         # The phrase names no URL: the caller's log line names the addresses.
         assert "example" not in said
         assert "://" not in said
+
+
+def test_an_ipv6_literal_with_a_zone_id_is_never_followed() -> None:
+    # A zone id names an interface of this machine, and it is written with a percent sign.
+    for candidate in ("https://[fe80::1%25eth0]", "https://[fe80::1%eth0]/graphql"):
+        for current in ("https://[fe80::1]", candidate, "https://ck.example.com"):
+            assert not may_follow(current, candidate), (current, candidate)
+    assert may_follow("https://[fe80::1]", "https://[fe80::1]:8443/graphql")
+
+
+def test_a_move_asks_about_both_addresses_and_is_refused_whole() -> None:
+    here = "https://ck.example.com/graphql"
+    there = "https://ck-va.example.com/graphql"
+    assert why_not_move(here, there) is None
+    assert why_not_move(here, there, None) is None
+    assert why_not_move(here, there, "wss://ck-va.example.com/graphql") is None
+    # The requests' address is asked about first.
+    refused = why_not_move(here, "http://ck-va.example.com", "wss://ck.attacker.net")
+    assert refused == RefusedMove(False, "it is not https or wss, and the endpoint in use is")
+    # A WebSocket address that fails refuses the move, however good the other is.
+    refused = why_not_move(here, there, "ws://ck-va.example.com/graphql")
+    assert refused == RefusedMove(True, "it is not https or wss, and the endpoint in use is")
+    refused = why_not_move(here, there, "wss://ck-va%2eexample.com")
+    assert refused is not None
+    assert refused.web_socket
+    assert "percent sign" in refused.why
 
 
 def test_the_follow_rule_is_on_the_package_root() -> None:

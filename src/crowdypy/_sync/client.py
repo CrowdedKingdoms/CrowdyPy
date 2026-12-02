@@ -61,7 +61,7 @@ from crowdypy._sync.domains.udp import UdpAPI
 from crowdypy._sync.domains.usage import UsageAPI
 from crowdypy._sync.domains.users import UsersAPI
 from crowdypy._sync.domains.voxels import VoxelsAPI
-from crowdypy.estate import why_not_follow
+from crowdypy.estate import why_not_move
 from crowdypy._sync.graphql import GraphQLClient, graphql_endpoint
 from crowdypy._sync.grid_scope import GridScope
 from crowdypy._sync.kit.kit import GameKitClient
@@ -86,14 +86,6 @@ __all__ = ["CrowdyClient", "create_crowdy_client"]
 
 #: How many refused addresses one client says of; past it, refusals are silent.
 _REFUSED_MOVES_SAID = 32
-
-
-def _downgrade_from(in_use: str, target: str) -> str | None:
-    """The scheme rule alone: why ``target`` may not follow ``in_use``, or ``None``."""
-    secure = ("https://", "wss://")
-    if in_use.lower().startswith(secure) and not target.lower().startswith(secure):
-        return "it is not https or wss, and the endpoint in use is"
-    return None
 
 
 def _address_for_log(url: str) -> str:
@@ -140,9 +132,20 @@ class CrowdyClient:
         rediscover: RediscoverFn | None = None,
         rediscover_after_failures: int = 3,
         app_id: str | int | None = None,
+        follow_refresh_address: bool = True,
+        connect_timeout: float | None = None,
     ) -> None:
         """``timeout`` is how long a request waits for its answer, in seconds (60 when left
-        out; a refresh then waits 10, see ``portal.refresh``).
+        out; a refresh then waits 10, see ``portal.refresh``). ``connect_timeout`` is how
+        long a request waits for a connection, apart from that (5 seconds when left out,
+        never longer than ``timeout``; 0 sets none of its own): an address where nothing
+        answers fails as a timeout after this long and counts as a request that got no
+        answer.
+
+        ``follow_refresh_address`` (true when left out) is whether the client's requests
+        follow the address a token refresh answers (:meth:`follow_refresh_address`). False
+        keeps the client on the endpoint it was built with: a refresh then installs its
+        token and moves nothing, and a call of your own to the method still follows.
 
         ``discovery_url`` is the shared origin (``mint_app_token``'s ``discovery_url``): with
         it, or with a ``rediscover`` of your own, the client finds its app again when
@@ -164,6 +167,7 @@ class CrowdyClient:
             self.session,
             endpoint=graphql_endpoint_url or graphql_endpoint(http_url),
             timeout=timeout,
+            connect_timeout=connect_timeout,
             logger=self._logger,
             lb_cookie_store=self.lb_cookie_store,
             http_client=http_client,
@@ -191,6 +195,7 @@ class CrowdyClient:
                 timeout=REDISCOVER_PROBE_TIMEOUT_S
                 if timeout is None
                 else min(timeout, REDISCOVER_PROBE_TIMEOUT_S),
+                connect_timeout=self.graphql.connect_timeout,
                 logger=self._logger,
             )
             if discovery_url
@@ -216,7 +221,10 @@ class CrowdyClient:
         self.users = UsersAPI(self.graphql)
         self.apps = AppsAPI(self.graphql)
         self.portal = PortalAPI(
-            self.graphql, self.session, pkce_store, on_refresh=self.follow_refresh_answer
+            self.graphql,
+            self.session,
+            pkce_store,
+            on_refresh=self.follow_refresh_address if follow_refresh_address else None,
         )
         self.discovery = DiscoveryDomain(self.graphql)
         self.platform = PlatformAPI(self.graphql)
@@ -404,36 +412,33 @@ class CrowdyClient:
         self._logger.info("moved to %s", move.app_datacenter or endpoint)
         return True
 
-    def _may_follow(self, *targets: str | None) -> bool:
-        """Whether this client may follow every one of ``targets``, addresses a server
-        named (:func:`crowdypy.estate.why_not_follow`). A refusal is logged once for each
-        address.
+    def _may_move(self, http: str, ws: str | None) -> bool:
+        """Whether this client may make a server-named move to ``http`` for its requests
+        and, when given, ``ws`` for its WebSocket endpoint
+        (:func:`crowdypy.estate.why_not_move`). The move is refused whole when either
+        address fails, and a refusal is logged once for each address.
 
         A move target comes from the server over an authenticated connection. The rule
         bounds what one compromised instance may ASK for, since the bearer token follows the
         move: an address on this client's estate, the same host when either is an IP
-        address, and ``https`` (``wss``) for a client that is on ``https`` (``wss``)."""
+        address, ``https`` (``wss``) for a client that is on ``https``, and a host written
+        in plain ASCII with no percent sign."""
         current = self.graphql.get_endpoint()
-        for target in targets:
-            if not target:
-                continue
-            why = why_not_follow(current, target)
-            if why is None and self.ws_endpoint is not None:
-                # The WebSocket endpoint in use counts too: a client on wss stays on wss.
-                why = _downgrade_from(self.ws_endpoint, target)
-            if why is None:
-                continue
-            said = f"{target} {why}"
-            if said not in self._refused_moves and len(self._refused_moves) < _REFUSED_MOVES_SAID:
-                self._refused_moves.add(said)
-                self._logger.warning(
-                    "refused to follow a server-named address (%s): %s; staying on %s",
-                    _address_for_log(target),
-                    why,
-                    current,
-                )
-            return False
-        return True
+        refused = why_not_move(current, http, ws)
+        if refused is None:
+            return True
+        target = ws if refused.web_socket and ws else http
+        said = f"{target} {refused.why}"
+        if said not in self._refused_moves and len(self._refused_moves) < _REFUSED_MOVES_SAID:
+            self._refused_moves.add(said)
+            self._logger.warning(
+                "refused to follow a server-named %s address (%s): %s; staying on %s",
+                "WebSocket" if refused.web_socket else "API",
+                _address_for_log(target),
+                refused.why,
+                current,
+            )
+        return False
 
     def active_app_id(self) -> str | None:
         """The app this client plays: the app of the app token given to
@@ -444,7 +449,7 @@ class CrowdyClient:
     def _move_requests(self, http: str, ws: str | None) -> bool:
         """Point requests at ``http`` (a GraphQL endpoint) and the WebSocket endpoint with
         them; False, with nothing moved, for the endpoint already held and for a target
-        this client may not follow (:meth:`_may_follow`). A live realtime connection and an
+        this client may not make (:meth:`_may_move`). A live realtime connection and an
         open subscription are left as they are.
 
         THE ONE FUNCTION EVERY MOVE GOES THROUGH: a ``WRONG_DATACENTER`` refusal, a
@@ -457,7 +462,9 @@ class CrowdyClient:
         # alone would split one session over two instances.
         if ws is None and self.ws_endpoint is not None:
             ws = _ws_form(http)
-        if not self._may_follow(http, ws):
+        # Both addresses are asked about together, and the move is refused whole when either
+        # fails: the bearer goes to both.
+        if not self._may_move(http, ws):
             return False
         self.graphql.set_endpoint(http)
         if ws:
@@ -596,11 +603,13 @@ class CrowdyClient:
 
         return self._rediscover_flight.run(attempt)
 
-    def follow_refresh_answer(self, answer: AppTokenResponse | Mapping[str, Any]) -> bool:
+    def follow_refresh_address(self, answer: AppTokenResponse | Mapping[str, Any]) -> bool:
         """Point this client's requests at the address a refresh's answer names (0.42.0, for
-        Application API v2.95.1 and later); True when they moved. ``portal.refresh``,
-        :meth:`refresh_gameplay_token` and the realtime connection's own refresh call it
-        with every answer. Call it yourself with the answer of a refresh your own code made.
+        Application API v2.95.1 and later; CrowdyCPP's ``followRefreshAddress``); True when
+        they moved. ``portal.refresh``, :meth:`refresh_gameplay_token` and the realtime
+        connection's own refresh call it with every answer, unless the client was built with
+        ``follow_refresh_address=False``. Call it yourself with the answer of a refresh your
+        own code made: the switch does not stop a call you make.
 
         From v2.95.1 a refresh is answered with the address of the instance that answered it
         while that instance stays in service. So the answer's ``application_api_url`` names
@@ -617,10 +626,14 @@ class CrowdyClient:
         live realtime connection and an open subscription are left as they are: nothing is
         reassigned and nothing is closed.
         """
+        http_url: object
+        ws_url: object
         if isinstance(answer, AppTokenResponse):
-            http_url, ws_url = answer.application_api_url, answer.application_api_ws_url
+            http_url = answer.application_api_url or answer.game_api_url
+            ws_url = answer.application_api_ws_url or answer.game_api_ws_url
         else:
-            http_url, ws_url = answer.get("applicationApiUrl"), answer.get("applicationApiWsUrl")
+            http_url = answer.get("applicationApiUrl") or answer.get("gameApiUrl")
+            ws_url = answer.get("applicationApiWsUrl") or answer.get("gameApiWsUrl")
         target = graphql_endpoint(http_url if isinstance(http_url, str) else None)
         if not target:
             return False

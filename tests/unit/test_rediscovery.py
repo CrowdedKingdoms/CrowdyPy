@@ -12,7 +12,10 @@ call went through the shared origin).
 from __future__ import annotations
 
 import json
+import re
+import ssl
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -20,11 +23,12 @@ import pytest
 
 import crowdypy
 from crowdypy import AsyncCrowdyClient
+from crowdypy._dropped_read import got_no_answer
 from crowdypy._sync.domains import portal as blocking_portal
 from crowdypy.domains import portal as portal_module
 from crowdypy.domains.portal import APP_TOKEN_REFRESH_TIMEOUT_S, AppTokenResponse
-from crowdypy.errors import CrowdyGraphQLError, CrowdyNetworkError
-from crowdypy.graphql import DEFAULT_TIMEOUT_S
+from crowdypy.errors import CrowdyGraphQLError, CrowdyNetworkError, CrowdyTimeoutError
+from crowdypy.graphql import DEFAULT_CONNECT_TIMEOUT_S, DEFAULT_TIMEOUT_S
 from crowdypy.reach import (
     RediscoverResult,
     UnreachableAddresses,
@@ -488,12 +492,12 @@ async def test_a_refresh_does_not_send_the_client_outside_its_estate() -> None:
     await client.aclose()
 
 
-async def test_follow_refresh_answer_takes_the_answer_of_a_refresh_your_own_code_made() -> None:
+async def test_follow_refresh_address_takes_the_answer_of_a_refresh_your_own_code_made() -> None:
     client = game_client(Api())
-    assert client.follow_refresh_answer({"applicationApiUrl": ONE}) is False
-    assert client.follow_refresh_answer({"token": NEW}) is False
-    assert client.follow_refresh_answer({"applicationApiUrl": 7}) is False
-    assert client.follow_refresh_answer({"applicationApiUrl": TWO}) is True
+    assert client.follow_refresh_address({"applicationApiUrl": ONE}) is False
+    assert client.follow_refresh_address({"token": NEW}) is False
+    assert client.follow_refresh_address({"applicationApiUrl": 7}) is False
+    assert client.follow_refresh_address({"applicationApiUrl": TWO}) is True
     assert client.graphql_endpoint == gql(TWO)
     assert client.ws_endpoint == "wss://ck-2.example.test/graphql"
     await client.aclose()
@@ -563,6 +567,140 @@ async def test_a_refresh_waits_ten_seconds_unless_the_client_was_given_a_timeout
         await client.users.me()
         assert api.timeouts == [("RefreshAppTokenOnServer", given), ("Me", given)]
         await client.aclose()
+
+
+async def test_a_client_built_not_to_follow_stays_on_the_endpoint_it_was_built_with() -> None:
+    api = Api()
+    api.refresh = lambda request: refreshed(TWO)
+    client = game_client(api, follow_refresh_address=False)
+    token = await client.portal.refresh()
+    assert token.token == NEW  # the refresh installs its token, and moves nothing
+    assert client.get_token() == NEW
+    assert client.graphql_endpoint == gql(ONE)
+    await client.refresh_gameplay_token()
+    assert client.graphql_endpoint == gql(ONE)
+    # A call of your own still follows: the switch is for what the client does by itself.
+    assert client.follow_refresh_address(token) is True
+    assert client.graphql_endpoint == gql(TWO)
+    await client.aclose()
+
+
+async def test_the_deprecated_address_names_are_followed_when_the_new_ones_are_missing() -> None:
+    client = game_client(Api())
+    assert client.follow_refresh_address({"gameApiUrl": TWO, "gameApiWsUrl": None}) is True
+    assert client.graphql_endpoint == gql(TWO)
+    await client.aclose()
+
+
+# ---- how long a request waits for a connection ----
+
+
+async def test_connecting_waits_five_seconds_apart_from_the_requests_timeout() -> None:
+    assert DEFAULT_CONNECT_TIMEOUT_S == 5.0
+    seen: dict[str, dict[str, float | None]] = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        name = json.loads(request.content).get("operationName") or "Rediscover"
+        seen[name] = dict(request.extensions["timeout"])
+        if name == "Rediscover":
+            found = {"applicationApiUrl": TWO}
+            return httpx.Response(200, json={"data": {"gameClientBootstrap": found}})
+        if name == "RefreshAppToken":
+            return httpx.Response(200, json={"data": {"refreshAppToken": refreshed()}})
+        return httpx.Response(200, json={"data": {"me": {"userId": "7"}}})
+
+    def build(**options: Any) -> AsyncCrowdyClient:
+        seen.clear()
+        client = AsyncCrowdyClient(
+            http_url=ONE,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+            discovery_url=SHARED,
+            app_id=7,
+            **options,
+        )
+        client.set_token(OLD)
+        return client
+
+    async def run(client: AsyncCrowdyClient) -> None:
+        await client.users.me()
+        await client.portal.refresh()
+        await client.rediscover_endpoint("7")
+        await client.aclose()
+
+    # Left alone: 5 seconds to connect, and each request's own wait for the rest.
+    client = build()
+    assert client.graphql.connect_timeout == 5.0
+    await run(client)
+    assert (seen["Me"]["connect"], seen["Me"]["read"]) == (5.0, 60.0)
+    assert (seen["RefreshAppToken"]["connect"], seen["RefreshAppToken"]["read"]) == (5.0, 10.0)
+    assert (seen["Rediscover"]["connect"], seen["Rediscover"]["read"]) == (5.0, 10.0)
+
+    # Never longer than the request's timeout: the shorter of the two is used.
+    await run(build(timeout=3.0))
+    assert {name: waits["connect"] for name, waits in seen.items()} == {
+        "Me": 3.0,
+        "RefreshAppToken": 3.0,
+        "Rediscover": 3.0,
+    }
+    await run(build(connect_timeout=1.5))
+    assert {waits["connect"] for waits in seen.values()} == {1.5}
+    assert seen["Me"]["read"] == 60.0
+
+    # 0 sets none of its own: connecting waits as long as the request may.
+    await run(build(connect_timeout=0))
+    assert (seen["Me"]["connect"], seen["RefreshAppToken"]["connect"]) == (60.0, 10.0)
+    assert seen["Rediscover"]["connect"] == 10.0
+
+
+async def test_an_address_where_nothing_answers_counts_as_no_answer_in_seconds() -> None:
+    api = Api()
+    api.bootstrap = TWO
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ck-1.example.test":
+            raise httpx.ConnectTimeout("nothing accepted the connection", request=request)
+        return api.handle(request)
+
+    client = AsyncCrowdyClient(
+        http_url=ONE,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        discovery_url=SHARED,
+        app_id=7,
+    )
+    for _ in range(3):
+        with pytest.raises(CrowdyTimeoutError) as timed_out:
+            await client.users.me()
+        # It says how long connecting waited, where a slow request says 60 seconds.
+        assert timed_out.value.timeout_ms == 5_000
+        assert got_no_answer(timed_out.value)
+    # Three of them are the request path's count, and the client has moved.
+    assert client.graphql_endpoint == gql(TWO)
+    await client.aclose()
+
+
+# ---- TLS ----
+
+
+def test_nothing_in_the_sdk_turns_certificate_verification_off() -> None:
+    # The clients the SDK builds for itself verify the server's certificate and its name.
+    for http in (
+        AsyncCrowdyClient(http_url=ONE).graphql._http,
+        CrowdyClient(http_url=ONE).graphql._http,
+    ):
+        pool = getattr(getattr(http, "_transport", None), "_pool", None)
+        context = getattr(pool, "_ssl_context", None)
+        if context is not None:  # where this httpx keeps it
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname is True
+    # And no source line asks for less, for HTTP or for a WebSocket.
+    source = Path(crowdypy.__file__).parent
+    asked = [
+        f"{path.relative_to(source)}:{number}"
+        for path in source.rglob("*.py")
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if re.search(r"verify\s*=|CERT_NONE|check_hostname|_create_unverified_context", line)
+    ]
+    assert asked == []
 
 
 # ---- the blocking client ----

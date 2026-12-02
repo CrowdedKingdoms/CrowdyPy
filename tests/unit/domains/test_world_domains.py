@@ -47,7 +47,7 @@ BLOB = encode_base64(b"\x00\x01\xfe\xff")
 GRID = {"appId": "42", "gridId": "5"}
 ROW: dict[str, Any] = {"id": "1"}
 ROWS = [ROW]
-COUNTED = {"edits": "1475173", "chunks": 5120}
+COUNTED = {"edits": "1204", "chunks": 37}
 
 #: The CrowdyJS method set of each class, snake_cased.
 PORTED: dict[type[Domain], set[str]] = {
@@ -662,7 +662,7 @@ async def test_count_takes_the_selection_struct(api: MockApi, graphql: AsyncGrap
         )
     )
     assert api.last.variables == {"input": {"appId": "42", **BOX}}
-    assert counted == {"edits": "1475173", "chunks": 5120}  # edits is a BigInt: a string
+    assert counted == {"edits": "1204", "chunks": 37}  # edits is a BigInt: a string
 
 
 def answers_in_turn(api: MockApi, answers: list[dict[str, Any]]) -> None:

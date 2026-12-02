@@ -40,6 +40,7 @@ from crowdypy.reach import UnreachableEndpoint
 from crowdypy.session import SessionStore
 
 __all__ = [
+    "DEFAULT_CONNECT_TIMEOUT_S",
     "DEFAULT_TIMEOUT_S",
     "AsyncGraphQLClient",
     "UnreachableHandler",
@@ -53,6 +54,9 @@ WrongDatacenterHandler = Callable[[DatacenterMove], bool]
 UnreachableHandler = Callable[[UnreachableEndpoint], Awaitable[None]]
 #: How long a request waits for its answer when the client was given no ``timeout``, in seconds.
 DEFAULT_TIMEOUT_S = 60.0
+#: How long a request waits for a connection when the client was given no
+#: ``connect_timeout``, in seconds.
+DEFAULT_CONNECT_TIMEOUT_S = 5.0
 
 _USER_AGENT = f"crowdypy/{__version__}"
 _JSON_DECODER = msgspec.json.Decoder()
@@ -103,6 +107,7 @@ class AsyncGraphQLClient:
         *,
         endpoint: str | None = None,
         timeout: float | None = None,
+        connect_timeout: float | None = None,
         logger: logging.Logger | None = None,
         lb_cookie_store: LbCookieStore | None = None,
         http_client: httpx.AsyncClient | None = None,
@@ -114,6 +119,11 @@ class AsyncGraphQLClient:
         self._endpoint = endpoint or f"{CROWDY_DEFAULT_HTTP_ORIGIN}/graphql"
         self._timeout = DEFAULT_TIMEOUT_S if timeout is None else timeout
         self._timeout_is_default = timeout is None
+        # 0 (or below) sets no connect timeout of its own: connecting then waits as long as
+        # the request may.
+        self._connect_timeout = (
+            DEFAULT_CONNECT_TIMEOUT_S if connect_timeout is None else max(0.0, connect_timeout)
+        )
         self._session = session
         self._logger = logger or logging.getLogger("crowdypy")
         self._lb_cookie_store = lb_cookie_store
@@ -155,6 +165,18 @@ class AsyncGraphQLClient:
     def timeout(self) -> float:
         """How long a request waits for its answer, in seconds."""
         return self._timeout
+
+    @property
+    def connect_timeout(self) -> float:
+        """How long a request waits for a connection, in seconds, apart from
+        :attr:`timeout`, which each later step of the request waits
+        (:data:`DEFAULT_CONNECT_TIMEOUT_S`, 5 seconds, unless the client was given another;
+        0 for none of its own). An address where nothing answers is told from a request
+        that is slow: the call fails as a :class:`~crowdypy.errors.CrowdyTimeoutError`
+        after this long, counts as a request that got no answer, and the request path's
+        re-discovery starts that much sooner. Never longer than the request's timeout: the
+        shorter of the two is used. CrowdyCPP's ``ClientConfig::connectTimeoutMs``."""
+        return self._connect_timeout
 
     @property
     def timeout_is_default(self) -> bool:
@@ -321,6 +343,7 @@ class AsyncGraphQLClient:
         timeout: float | None,
     ) -> Any:
         wait = self._timeout if timeout is None else timeout
+        connect = min(wait, self._connect_timeout) if self._connect_timeout > 0 else wait
         headers = {"Content-Type": "application/json", "User-Agent": _USER_AGENT}
         token = self._session.get_token()
         if token:
@@ -336,8 +359,11 @@ class AsyncGraphQLClient:
                 sent_to,
                 content=_JSON_ENCODER.encode(body),
                 headers=headers,
-                timeout=wait,
+                timeout=httpx.Timeout(wait, connect=connect),
             )
+        except httpx.ConnectTimeout as exc:
+            # No connection in the time connecting may take: nothing answers there.
+            raise CrowdyTimeoutError(connect * 1000) from exc
         except httpx.TimeoutException as exc:
             raise CrowdyTimeoutError(wait * 1000) from exc
         except httpx.HTTPError as exc:
