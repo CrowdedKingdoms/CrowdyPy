@@ -190,7 +190,12 @@ class ManagedPlayersAPI(Domain):
         the player cap, sign-ins per minute and the session lengths. Its fleet limits too
         (0.41.0, Application API v2.89.0): ``fleetSessionsEnabled`` (whether its game servers
         may open fleet sessions), ``maxFleetSessions`` (sessions held at once, over all its
-        apps) and ``maxFleetPlayers`` (players one session may carry). Also where it stands on
+        apps) and ``maxFleetPlayers`` (players one session may carry). And
+        ``fleetSessionsOpen`` (0.42.0, Application API v2.95.0, which this call needs from
+        0.42.0 on): the fleet sessions the organization holds now, over all its apps, which is
+        what ``maxFleetSessions`` is counted against. A session a killed game server left
+        open counts until it expires or is closed (``fleet_sessions.list`` shows them). Also
+        where it stands on
         the Org-Managed Players Addendum: ``termsVersion``, ``termsUrl``, ``termsAccepted``,
         the latest acceptance, and ``viewerMayAcceptTerms`` (whether the signed-in user is an
         admin of the organization who may accept it, in Studio). Read-only here."""

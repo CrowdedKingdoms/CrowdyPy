@@ -814,6 +814,12 @@ std::string execModType(std::string_view name);
 /// loopback (ck-exec's local cluster) may also name a loopback gateway. Mirrors CrowdyJS
 /// `execGatewayRefusal`; `tools/parity/fixtures/exec-gateway-cases.json` holds both to the same
 /// answers. Apply it before dialing an `endpoint()` yourself.
+///
+/// A gateway whose host or port has a percent sign or a byte outside ASCII is refused, on
+/// any estate (0.96.1, `graphql::whyHostNotPlain`, the check `graphql::whyNotFollow` makes):
+/// the host is compared as it is written and never decoded, and a WebSocket stack may decode
+/// or convert such a host before it dials. CrowdyJS needs no such case: its URL parser
+/// normalizes the host it compares.
 std::optional<std::string> execGatewayRefusal(std::string_view gameApiUrl, std::string_view gatewayUrl);
 
 /// Parse a CLIENT half's capability summary: `capabilitySummaryJson`, `authorCapabilitySummaryJson`

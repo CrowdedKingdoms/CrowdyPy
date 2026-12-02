@@ -607,9 +607,11 @@ def org_token_required_of(value: object) -> bool:
 
 def fleet_session_limit_of(value: object) -> bool:
     """Whether ``fleet_sessions.open`` was refused with ``FLEET_SESSION_LIMIT`` (HTTP 403): the
-    organization holds as many fleet sessions as it may (512 unless an operator set another
-    number). Close the sessions of game servers that have stopped, or wait for them to end at
-    their ``expires_at``. Not fixed by retrying before one has closed."""
+    organization holds as many fleet sessions as it may (``managed_players.settings`` reports
+    ``maxFleetSessions``, and ``fleetSessionsOpen`` beside it is how many it holds now). Close
+    the sessions of game servers that have stopped (``fleet_sessions.list`` finds the ones a
+    killed server left open), or wait for them to end at their ``expires_at``. Not fixed by
+    retrying before one has closed."""
     return _extensions_with_code(value, FLEET_SESSION_LIMIT_CODE) is not None
 
 
