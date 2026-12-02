@@ -11,6 +11,8 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
+**v0.42.1: 0.42.0 with CrowdyCPP 0.96.1 vendored.** 0.42.0 stayed on dev, and 0.42.1 is the 0.42 release for test and prod. It needs what 0.42.0 needs, and your code needs no change. One thing behaves differently: the hub gateway that `client.exec.connect` dials is refused when its host or port has a percent sign or a character outside ASCII (`crowdypy.estate.why_host_not_plain`, the check the follow rule makes). Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [MIGRATION.md](MIGRATION.md).
+
 **v0.42.0: open fleet sessions are listed, recorded voxel edits are counted and removed, and a game client stays on an address that answers.** `fleet_sessions.list(org_id)` lists an organization's open fleet sessions, an admin of the organization closes any of them with `fleet_sessions.close`, and `managed_players.settings` reports `fleetSessionsOpen`. `voxels.count` counts an app's recorded voxel edits, and `voxels.delete` and `voxels.delete_until_complete` remove them; a removal is a dry run unless the input says `dryRun` false. `portal.refresh` sends a refresh again when no answer came, and the client's requests follow the address a refresh's answer names. A client built with `discovery_url` re-discovers after three requests in a row got no answer, and follows no answer onto an address it could not reach (`client.rediscover_away_from`). Needs Application API v2.95.0; the address in a refresh's answer is meant for v2.95.1 and later. Vendors CrowdyCPP 0.96.0; schema at CrowdyJS 18.42.0. See [A game client stays on an address that answers](#a-game-client-stays-on-an-address-that-answers) and [MIGRATION.md](MIGRATION.md).
 
 **v0.41.0: a refused keepalive is reported once, and a wait on a server's hint ends in 30 seconds.** From realtime servers v0.51.0, the server refuses a keepalive where the player has no `access`; the connection, the world session, and the fleet session report the refusal once (`not_present`) and say when the report ends. `connection.last_assignment_failure()` and `ExecConnection.last_connect_failure()` keep the Application API's refusal code and its `retry_after_ms`. A fleet session's table has a limit (`table_limit`, `table_full`), its silence timeout goes down to 3,000 ms, and `refresh_input()` names an IPv4 or an IPv6 server. From Application API v2.90.0, every app-token answer has `user_id`, and `managed_players.delete_many` deletes up to 100 players in one call. Vendors CrowdyCPP 0.95.0; schema at CrowdyJS 18.41.0. See [MIGRATION.md](MIGRATION.md).
@@ -377,7 +379,7 @@ about both, and the move is refused whole when either fails.
 An address that fails the rule is not followed. The client logs it once, stays where it is,
 and its requests go on. `crowdypy.why_not_follow(current, candidate)` returns the reason as a
 phrase, or `None`. The hub gateway that `client.exec.connect` dials passes the same estate
-and IP rules. Every request the SDK makes verifies the server's certificate and its name:
+and IP rules, and from 0.42.1 the same host rule. Every request the SDK makes verifies the server's certificate and its name:
 nothing in it turns that off.
 
 `client.rediscover_endpoint(app_id)` works as before and returns whether the client moved.

@@ -5,7 +5,7 @@ are in `pyproject.toml` (`[project].version`, `[tool.crowdypy.crowdyjs]`,
 `[tool.crowdypy.crowdycpp]`); `tests/unit/test_release_versions.py` refuses this page when
 its version disagrees.
 
-- CrowdyPy `0.42.0`
+- CrowdyPy `0.42.1`
 - API surface: CrowdyJS (the pinned version and commit in `pyproject.toml`); the generated
   `docs/parity-matrix.md` lists every covered method, every native equivalent and every
   browser exclusion with its reason. The gate is strict: there are no portable gaps, and a
@@ -34,6 +34,9 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
+- 0.42.1 needs what 0.42.0 needs, and nothing more. It vendors CrowdyCPP 0.96.1 where 0.42.0 vendors 0.96.0, and
+  it is the 0.42 release for test and prod: 0.42.0 stayed on dev. Application API v2.95.1 has been on dev and
+  test since December 1, 2026, and on prod since December 2, 2026.
 - 0.42.0 selects `fleetSessionsOpen` in `managed_players.settings`, so that call needs Application API v2.95.0; so
   do `fleet_sessions.list`, `voxels.count`, `voxels.delete`, and `voxels.delete_until_complete`. An older
   Application API answers these with a GraphQL validation error. An organization admin's `fleet_sessions.close`
