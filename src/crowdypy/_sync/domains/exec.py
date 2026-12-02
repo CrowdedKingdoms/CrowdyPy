@@ -40,6 +40,7 @@ from crowdypy.errors import (
     CrowdyProtocolError,
     retry_wait_ms,
 )
+from crowdypy.estate import same_estate_hosts, why_host_not_plain
 from crowdypy.utils import bigint, decode_base64, encode_base64
 from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
 
@@ -279,7 +280,6 @@ def _optional_bigint(value: str | int | None) -> str | None:
 
 
 
-_IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
 _LOOPBACK_V4 = re.compile(r"127\.\d{1,3}\.\d{1,3}\.\d{1,3}")
 
 
@@ -297,10 +297,6 @@ def _parse_url(raw: str) -> _Url | None:
     return _Url(parts.scheme.lower(), host, bool(parts.username) or bool(parts.password))
 
 
-def _is_ip_literal(host: str) -> bool:
-    return host.startswith("[") or _IPV4.fullmatch(host) is not None
-
-
 def _is_loopback(host: str) -> bool:
     return (
         host == "localhost"
@@ -311,12 +307,9 @@ def _is_loopback(host: str) -> bool:
 
 
 def _same_estate(a: _Url, b: _Url) -> bool:
-    if a.host == b.host:
-        return True
-    if _is_ip_literal(a.host) or _is_ip_literal(b.host):
-        return False
-    site_a = ".".join(a.host.split(".")[-2:])
-    return site_a == ".".join(b.host.split(".")[-2:]) and "." in site_a
+    # One rule for every address a server names (crowdypy.estate): one host, or two DNS
+    # names on one site; never two different IP addresses.
+    return same_estate_hosts(a.host, b.host)
 
 
 def _gateway_name(gateway_url: object) -> str:
@@ -346,6 +339,12 @@ def exec_gateway_refusal(game_api_url: str, gateway_url: str) -> str | None:
     API) on the estate of the game API or of this release's default origin, or a loopback
     gateway for a loopback game API; two IP addresses are one estate only when equal. The
     connect token goes nowhere else, whatever the game API answers.
+
+    A gateway whose host or port has a percent sign or a character outside ASCII is refused,
+    on any estate (0.42.1, :func:`crowdypy.estate.why_host_not_plain`, the check
+    :func:`crowdypy.estate.why_not_follow` makes): the host is compared as it is written and
+    never decoded. CrowdyJS needs no such case: its URL parser normalizes the host it
+    compares.
     """
     gateway = _parse_url(gateway_url)
     if gateway is None:
@@ -354,6 +353,13 @@ def exec_gateway_refusal(game_api_url: str, gateway_url: str) -> str | None:
         return f"{gateway.scheme}: is not a WebSocket scheme"
     if gateway.credentials:
         return "it carries credentials"
+    # The same refusal crowdypy.estate.why_not_follow makes, by the same function (0.42.1):
+    # the estate check below compares the gateway's host as it is written, and a WebSocket
+    # client may decode a percent sign or convert a name outside ASCII before it dials. The
+    # connect token rides in the query string to whatever is dialed.
+    not_plain = why_host_not_plain(gateway_url)
+    if not_plain is not None:
+        return not_plain
     api = _parse_url(game_api_url)
     if api is None:
         # Described and never shown: a URL that is not absolute can still carry credentials.

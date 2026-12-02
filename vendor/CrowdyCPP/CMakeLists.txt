@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CrowdyCPP VERSION 0.95.0 LANGUAGES C CXX)
+project(CrowdyCPP VERSION 0.96.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,10 +86,11 @@ elseif(CROWDY_WITH_CURL_WEBSOCKETS)
 endif()
 
 set(CROWDY_HAS_CURL_WEBSOCKETS OFF)
+set(CROWDY_CURL_WEBSOCKET_PROTOCOLS_UNVERIFIED OFF)
 if(CROWDY_WITH_CURL_WEBSOCKETS AND CURL_FOUND AND
    CURL_VERSION_STRING VERSION_GREATER_EQUAL "8.13.0")
   include(CheckCXXSourceCompiles)
-  include(CheckCXXSourceRuns)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrowdyCurlWebSockets.cmake")
   set(_crowdy_required_libraries "${CMAKE_REQUIRED_LIBRARIES}")
   set(CMAKE_REQUIRED_LIBRARIES CURL::libcurl)
   check_cxx_source_compiles([=[
@@ -109,7 +110,12 @@ if(CROWDY_WITH_CURL_WEBSOCKETS AND CURL_FOUND AND
   ]=] CROWDY_CURL_WEBSOCKET_APIS_COMPILE)
   set(CROWDY_CURL_WEBSOCKET_PROTOCOLS_AVAILABLE ON)
   if(CROWDY_CURL_WEBSOCKET_APIS_COMPILE AND NOT CMAKE_CROSSCOMPILING)
-    check_cxx_source_runs([=[
+    # check_cxx_source_runs() turns FAILED_TO_RUN into a failed test, which
+    # used to drop the transport. On Windows the probe links vcpkg's debug
+    # libcurl-d.dll and that DLL is not on PATH, so the process never starts.
+    set(_crowdy_ws_probe_dir "${CMAKE_BINARY_DIR}/CMakeFiles/crowdy-curl-ws-protocols")
+    file(MAKE_DIRECTORY "${_crowdy_ws_probe_dir}")
+    file(WRITE "${_crowdy_ws_probe_dir}/probe.cpp" [=[
       #include <curl/curl.h>
       #include <cstring>
       int main() {
@@ -123,9 +129,37 @@ if(CROWDY_WITH_CURL_WEBSOCKETS AND CURL_FOUND AND
         }
         return ws && wss ? 0 : 1;
       }
-    ]=] CROWDY_CURL_WEBSOCKET_PROTOCOLS_RUN)
-    set(CROWDY_CURL_WEBSOCKET_PROTOCOLS_AVAILABLE
-        ${CROWDY_CURL_WEBSOCKET_PROTOCOLS_RUN})
+    ]=])
+    set(_crowdy_saved_path "$ENV{PATH}")
+    if(WIN32)
+      crowdy_curl_library_paths(_crowdy_curl_paths)
+      crowdy_runtime_search_dirs(_crowdy_curl_dirs ${_crowdy_curl_paths})
+      crowdy_prepend_env_path(${_crowdy_curl_dirs})
+    endif()
+    try_run(
+      CROWDY_CURL_WEBSOCKET_PROTOCOLS_EXIT
+      CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILED
+      "${_crowdy_ws_probe_dir}"
+      "${_crowdy_ws_probe_dir}/probe.cpp"
+      LINK_LIBRARIES CURL::libcurl
+      COMPILE_OUTPUT_VARIABLE CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILE_LOG
+      RUN_OUTPUT_VARIABLE CROWDY_CURL_WEBSOCKET_PROTOCOLS_RUN_LOG)
+    set(ENV{PATH} "${_crowdy_saved_path}")
+    crowdy_curl_ws_probe_result(
+      "${CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILED}"
+      "${CROWDY_CURL_WEBSOCKET_PROTOCOLS_EXIT}"
+      CROWDY_CURL_WEBSOCKET_PROTOCOLS_AVAILABLE
+      CROWDY_CURL_WEBSOCKET_PROTOCOLS_UNVERIFIED)
+    if(NOT CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILED)
+      message(WARNING
+        "CrowdyCPP: the libcurl WebSocket protocol probe failed to compile. "
+        "The default WebSocket transport is not built.\n"
+        "${CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILE_LOG}")
+    elseif(NOT CROWDY_CURL_WEBSOCKET_PROTOCOLS_AVAILABLE)
+      message(STATUS
+        "CrowdyCPP: libcurl does not advertise ws and wss; "
+        "the default WebSocket transport is not built")
+    endif()
   endif()
   set(CMAKE_REQUIRED_LIBRARIES "${_crowdy_required_libraries}")
   unset(_crowdy_required_libraries)
@@ -136,6 +170,25 @@ if(CROWDY_WITH_CURL_WEBSOCKETS AND CURL_FOUND AND
 endif()
 
 if(CROWDY_HAS_CURL_WEBSOCKETS)
+  if(CROWDY_CURL_WEBSOCKET_PROTOCOLS_UNVERIFIED)
+    set(_crowdy_ws_unverified_suffix "")
+    if(CROWDY_CURL_WEBSOCKET_PROTOCOLS_RUN_LOG)
+      string(STRIP "${CROWDY_CURL_WEBSOCKET_PROTOCOLS_RUN_LOG}" _crowdy_ws_unverified_detail)
+      if(_crowdy_ws_unverified_detail)
+        set(_crowdy_ws_unverified_suffix
+          " Probe output: ${_crowdy_ws_unverified_detail}")
+      endif()
+    endif()
+    message(WARNING
+      "CrowdyCPP: the libcurl WebSocket protocol probe did not run "
+      "(${CROWDY_CURL_WEBSOCKET_PROTOCOLS_EXIT}). On Windows this is usually "
+      "vcpkg's debug libcurl-d.dll missing from PATH during configure. The "
+      "transport is still built; makeCurlWebSocketTransport() checks for ws "
+      "and wss when the program runs. Delete "
+      "CROWDY_CURL_WEBSOCKET_PROTOCOLS_EXIT and "
+      "CROWDY_CURL_WEBSOCKET_PROTOCOLS_COMPILED from CMakeCache.txt to run "
+      "the probe again.${_crowdy_ws_unverified_suffix}")
+  endif()
   message(STATUS
     "CrowdyCPP: libcurl WebSocket API backend enabled "
     "(runtime ws/wss protocol support is checked by the factory)")
@@ -274,6 +327,11 @@ if(CROWDY_HAS_CURL_WEBSOCKETS)
   target_link_libraries(crowdy_websocket_curl PUBLIC CURL::libcurl crowdy_graphql)
   target_compile_definitions(crowdy_websocket_curl
     PUBLIC CROWDY_HAS_CURL_WEBSOCKETS=1)
+  if(WIN32)
+    # Before any include: curl.h pulls in windows.h, whose max macro breaks
+    # std::numeric_limits<T>::max() unless NOMINMAX is already set.
+    target_compile_definitions(crowdy_websocket_curl PRIVATE NOMINMAX)
+  endif()
   crowdy_configure_exception_mode(crowdy_websocket_curl)
 endif()
 

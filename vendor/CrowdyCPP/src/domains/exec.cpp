@@ -295,6 +295,11 @@ std::optional<std::string> execGatewayRefusal(std::string_view gameApiUrl, std::
   if (scheme.empty() || !gateway) return "it is not an absolute URL";
   if (scheme != "ws" && scheme != "wss") return scheme + ": is not a WebSocket scheme";
   if (hasUserinfo(gatewayUrl)) return "it carries credentials";
+  // The same refusal graphql::whyNotFollow makes, by the same function (0.96.1): the estate
+  // check below compares the gateway's host as it is written, and a WebSocket stack may
+  // decode a percent sign or convert a name outside ASCII before it dials. The connect token
+  // rides in the query string to whatever is dialed.
+  if (auto why = graphql::whyHostNotPlain(gatewayUrl)) return why;
   const std::string apiScheme = schemeOf(gameApiUrl);
   const auto api = graphql::estateHostname(gameApiUrl);
   // The value is described and never shown: a URL that is not absolute can still carry

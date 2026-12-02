@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from crowdypy._dropped_read import got_no_answer
 from crowdypy.domains.portal import AppTokenResponse, CurrentServer
 from crowdypy.errors import CrowdyError, CrowdyRealtimeError, CrowdyReplicationError
 from crowdypy.replication import (
@@ -65,12 +66,28 @@ class _GameSessionProvider:
         self._app_id = app_id
 
     async def assign_server(self) -> Assignment:
+        asked_at = self._client.graphql_endpoint
         try:
             return await self._assign_once()
-        except CrowdyError:
-            # Assignment goes through the API client, so a failure here often means the
-            # instance it is pinned to went away; only a move can recover from that.
-            if not await self._client.rediscover_endpoint(self._app_id):
+        except CrowdyError as error:
+            # AN ANSWERED REFUSAL IS RAISED AS IT IS (0.42.0; CrowdyCPP 0.96.0 has the same
+            # rule). Until then every failed assignment asked the discovery origin and, when
+            # that moved the client, asked for a server again at once, which sent a wave of
+            # joins the platform had told to wait (PLATFORM_BUSY, with its retryAfterMs)
+            # straight back. The API that answered is there. Its refusal (a code, a wait, an
+            # HTTP status, an answer that names no server) goes to the connection
+            # (``last_assignment_failure()``), and whoever connects again waits what it
+            # names. A WRONG_DATACENTER answer never arrives here as a refusal: the transport
+            # follows it and asks once more before it raises.
+            if not got_no_answer(error):
+                raise
+            # No answer at all often means the instance the client is pinned to went away;
+            # only a move can recover from that. The request path counts unanswered requests
+            # too, and may have moved the client already when this one was the last of its
+            # count: then the discovery origin has been asked, and the retry goes where the
+            # client moved.
+            moved = self._client.graphql_endpoint != asked_at
+            if not moved and not await self._client.rediscover_endpoint(self._app_id):
                 raise
             return await self._assign_once()
 
