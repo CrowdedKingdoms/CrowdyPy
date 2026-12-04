@@ -416,7 +416,12 @@ class FleetRefusalFrame(NamedTuple):
     sequence: int
     #: The error code byte (:class:`ErrorCode`).
     code: int
-    #: True for the 11-byte form, which names what the refused message was sent for.
+    #: True for the 11-byte form, which names what the refused message was sent for. This
+    #: is the frame's shape and nothing more: the codec does not verify a frame, and an
+    #: 11-byte frame that anyone sent has ``named`` true here. It is not
+    #: :attr:`crowdypy.replication.Notification.named`, which is true only for an 11-byte
+    #: frame the session verified, and which is the one a server acts on. The field keeps
+    #: the name CrowdyJS and CrowdyCPP give it in their codecs.
     named: bool
     #: The named form only: the game token id in the tail of the refused message, a carried
     #: player's. ``None`` when the message was sent under the session's own id, and for the

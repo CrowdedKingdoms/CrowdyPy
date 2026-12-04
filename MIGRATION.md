@@ -52,6 +52,10 @@ earlier API again without the new field.
   `named`, `carried`, `heartbeat`, and the message's type, and a notice is a row of type 61.
 - **A redirect is refused.** A client whose `http_client` follows redirects used to follow one. It now raises
   `CrowdyHttpError` with `REDIRECT_NOT_FOLLOWED`.
+- **A client whose token cannot travel in a header raises `CrowdyProtocolError`.** It used to raise
+  `CrowdyNetworkError`, and three of those in a row started a re-discovery. See [Credentials](#credentials).
+- **The socket library's DEBUG lines arrive under `crowdypy.websockets`**, where they arrived under
+  `websockets.client`.
 - **A hub call refused `START_FAILED` is sent once.** The Game Kit used to send an `Unavailable` call again when
   it carried an action id.
 
@@ -137,8 +141,22 @@ earlier API again without the new field.
 - **An `http_client` you supply must not follow a redirect by itself**, in a transport or a hook of its own.
   The SDK refuses an answer it can tell was followed, and cannot tell every one.
 - **A hub connection's texts show no connect token.** The token is taken out of a refused upgrade's body, a
-  failed connect, a close reason, and the reason `on_access_ended` listeners receive, as it is and
-  percent-encoded. `connection.describe()` and `repr(connection)` show the host and the state.
+  failed connect, a failed send, a close reason, and the reason `on_access_ended` listeners receive, as it is
+  and percent-encoded any number of times. Whatever follows `token=` in a quoted URL is taken out too, so a
+  token that was cut short does not show. `connection.describe()` and `repr(connection)` show the host and the
+  state.
+- **A token that cannot travel in a header is refused before a request is made.** A token is visible ASCII
+  with no white space. A line break at the end of a token read from a file is the usual cause. `bearer=` on a
+  request and `fleet_sessions.read_player` raise a `ValueError` that describes the value and never shows it.
+  A client whose own token is malformed raises `CrowdyProtocolError` for each request, where it raised
+  `CrowdyNetworkError` with the header in its text. That request is not sent and does not count as a request
+  the endpoint did not answer, so three in a row start no re-discovery. Strip the token where you read it.
+- **The socket library's log lines arrive under `crowdypy.websockets`.** The `websockets` library logs the
+  opening request and every frame at DEBUG, and they used to arrive under `websockets.client` with a hub
+  connect token in the request line and a subscription's Bearer token in its first frame. The SDK now gives
+  the library its own logger. Each line shows the query as `token=<token>`, a credential header as
+  `<not shown>`, and a frame as its kind and size. A handler or a level you set on `websockets.client` for
+  these sockets moves to `crowdypy.websockets`.
 - **Turning a value into its fields exposes the credential.** `msgspec.to_builtins`, `msgspec.structs.asdict`,
   `msgspec.json.encode`, `dataclasses.asdict`, a named tuple's `_asdict()`, and unpacking it return the token or
   the pass as it is. A repr and a pretty printer show `<redacted>`: `FleetPlayerToken`, `TokenMaterial`, and

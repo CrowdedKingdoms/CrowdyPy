@@ -670,14 +670,52 @@ two setters, three kinds of row data and six counters; `native/wire_binding.cpp`
   `process_redirect`; `socket_was_redirected` checks the opened socket's handshake request
   as a second line. Both are used by `subscriptions.py` and by both hub connections. A new
   place that opens a socket or sends a request with a credential does the same.
-- **A hub connection's texts go through `_scrub`** (`exec_gateway.py`): the connect token as
-  it is and percent-encoded, hex digits of either case, in any mix. The close reason
-  `on_access_ended` listeners are handed, a refused upgrade's body, a failed connect, a
-  failed send. **A socket library's error is chained only when its own text is clean
-  (`_cause`), and a failed connect is raised outside the `except` block**, so the library's
-  error is never the new error's context either: `raise ... from None` inside a handler
-  still keeps `__context__`, which a crash reporter can walk. A redirect's error is never
-  chained: it holds the answer's headers.
+- **Every text of a hub connection goes through one helper, `_shown`** (`exec_gateway.py`,
+  over `_scrub.py`, shared and not exported): a refused upgrade's body, a failed connect, a
+  failed send, a close reason and the reason `on_access_ended` listeners are handed. It
+  applies two rules. The first takes out the connect token wherever it stands, as it is and
+  percent-encoded any number of times, hex digits of either case, in any mix. The second
+  takes out whatever follows `token=` in a query, however the `?`, the `&` and the `=` were
+  encoded (`%3Ftoken%3D`, `%253Ftoken%253D`, `&amp;token=`), which catches a token that was
+  cut short. **The matcher is written by hand so that no compiled pattern holds the token**
+  (the `re` module keeps what it compiles); do not replace it with `re.escape`. A socket is
+  read with the endpoint it was opened with (`_read(ws, endpoint)`), since a late close of
+  an old socket quotes the old token.
+- **A library's error is never the context of an SDK error that could show a credential.**
+  It is chained only when its own text is clean (`_cause`, which also drops its traceback),
+  and the SDK error is raised after the `except` block, not inside it: `raise ... from None`
+  inside a handler still keeps `__context__`, which a crash reporter can walk. This holds
+  for a failed connect, a failed send on both hub connections (`_send_failed`), a
+  subscription's refused redirect and its missing acknowledgement, and a request the HTTP
+  client refuses (`_NotSent` in `graphql.py`). A redirect's error is never chained: it
+  holds the answer's headers. A new `except` around a socket or a request that carries a
+  credential does the same.
+- **A token is checked before a transport sees it** (`_scrub.token_problem`): visible ASCII,
+  no white space. `httpx` refuses any other header value and names the whole value in its
+  error. `query(bearer=)` and `fleet_sessions.read_player` raise a `ValueError` that
+  describes the value and never shows it; the client's own token makes `_send` raise
+  `_NotSent`, which `_attempt` turns into a `CrowdyProtocolError` with fixed text, no cause
+  and no context. **That failure touches the count of unanswered requests in neither
+  direction** (the request never left the machine), so it starts no re-discovery. `_send`
+  also catches `httpx.LocalProtocolError` and `UnicodeError` before `httpx.HTTPError`, for
+  a header of the caller's own client. The re-discovery question (`rediscover.py`) makes
+  the same check, because it logs what goes wrong.
+- **The `websockets` library logs through `crowdypy.websockets`** (`_scrub.SOCKET_LOGGER`),
+  given as `logger=` to both hub connects and the subscription connect. At DEBUG the
+  library logs the opening handshake's request line, which for a hub connection ends in
+  the connect token, and every frame, the subscription's first message with its Bearer
+  token among them. The logger's filter rewrites each record: the query, the credential
+  headers and every frame's contents are taken out, and a traceback becomes its last line,
+  scrubbed. A new place that opens a socket passes the same logger.
+- **Accepted from the 0.44.0 security review, to come back to.** (1) The frames of a
+  traceback hold `bearer`, `token` and `pass_` as locals. They are the caller's own
+  arguments, present in the caller's frames and in the HTTP library's, so nothing inside
+  the SDK removes them: a crash reporter that records locals must scrub them. The connect
+  URL is no longer a local of a frame that raises (`_open_socket` deletes it). (2)
+  `wire.FleetRefusalFrame.named` means "the 11-byte form" and `Notification.named` means
+  "the 11-byte form, verified". The codec mirrors CrowdyJS's `FleetRefusalFrame`, whose
+  field has this name and this meaning, so a rename here would part the two codecs. The
+  docstring says which one a server acts on. If CrowdyJS renames its field, follow it.
 - **`describe()` and `repr(connection)`** are what a log line shows of a hub connection
   (CrowdyJS's `toJSON`, CrowdyCPP's `describe()`).
 - **`asdict`, `to_builtins` and unpacking expose a credential on purpose.** README and

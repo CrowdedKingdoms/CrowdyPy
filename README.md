@@ -997,6 +997,9 @@ server before v0.52.0. It needs Application API v2.97.0.
   refuses them with HTTP 400. `voxels.list_by_distance` makes one extra request for each
   client on an earlier API, then asks without the new field.
 - **A redirect is refused** where an HTTP client that follows redirects used to follow it.
+- **A client whose token cannot travel in a header raises `CrowdyProtocolError`** where it
+  raised `CrowdyNetworkError`, and its requests no longer count as unanswered. See
+  [Keep the tokens out of your logs](#keep-the-tokens-out-of-your-logs).
 
 ### The session refreshes before it expires, and follows a move
 
@@ -1155,8 +1158,23 @@ The calls raise `CrowdyGraphQLError`. Branch on its `code` with these readers:
   URL out of your logs too. Log `repr(connection)` or `connection.describe()`: the host,
   whether it is a server's, whether it is open, and how many topics it subscribes to. The
   SDK takes the connect token out of every text of the connection, as it is and
-  percent-encoded: a refused upgrade, a failed connect, a close reason, and the reason
-  `on_access_ended` listeners receive.
+  percent-encoded: a refused upgrade, a failed connect, a failed send, a close reason, and
+  the reason `on_access_ended` listeners receive.
+- **Strip a token where you read it.** A token is visible ASCII with no white space. A
+  token with a line break at its end, a space, or a byte-order mark cannot travel in a
+  header. `bearer=` on a request and `fleet_sessions.read_player` refuse one with a
+  `ValueError`, and a client whose own token is malformed raises `CrowdyProtocolError` for
+  each request. Both describe the value (its length and what is wrong with it) and never
+  show it. Such a request is not sent, and it does not count as a request the endpoint did
+  not answer.
+- **With DEBUG logging on, the socket library's lines show no token.** The `websockets`
+  library logs the opening request and every frame at DEBUG. The SDK gives it the logger
+  `crowdypy.websockets`, which shows a query as `token=<token>`, a credential header as
+  `<not shown>`, and a frame as its kind and size. Set a level or a handler for these
+  sockets on that name.
+- **A crash reporter that records local variables records your tokens.** A traceback's
+  frames hold the arguments you passed: a `bearer`, a player's token, a pass. Switch that
+  off for the SDK's frames, or scrub them.
 - **A pretty printer is shown `<redacted>`.** `rich` reads a value's fields, whatever its
   repr says. Every value that holds a credential answers that itself: the token answers,
   `PlayerPass`, `FleetPlayerToken`, `TokenMaterial`, and `ExecVouch`.
