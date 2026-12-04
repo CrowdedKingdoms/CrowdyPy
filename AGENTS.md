@@ -743,7 +743,8 @@ binding built on 0.98.0's sources measured the same, so the difference is in the
 core and its cause is not identified. It is reported to CrowdyCPP's owner; run section 2
 again when the next CrowdyCPP is vendored.
 
-**The live run.** 57 of 57 checks, twice, on dev on 2026-12-04 (`docs/e2e-coverage.md`), in
+**The live run.** 57 of 57 checks, twice, on dev on 2026-12-04, and once more that day
+after the security review's fixes (`docs/e2e-coverage.md`), in
 the C++ proof's throwaway organization. Observed there, and stated in README and MIGRATION:
 a change of contacts, blocks or communication settings is a notice with `contacts` and
 `comm` both set, twice, two seconds apart; a block notifies both players; an app-state
