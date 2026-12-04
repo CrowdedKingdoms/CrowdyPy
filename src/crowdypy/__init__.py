@@ -262,6 +262,20 @@ _LAZY: dict[str, str] = {
     "FleetSessionListing": "crowdypy.domains.fleet_sessions",
     "VOXEL_UPDATES_DELETE_MAX_CALLS": "crowdypy.domains.voxels",
     "VoxelUpdatesDeletion": "crowdypy.domains.voxels",
+    # realtime servers v0.52.0, Application API v2.97.0 and ck-exec 0.28.0 (0.44.0): a
+    # refusal that names its player, a notice that a carried player changed, and the reads
+    # behind it
+    "FleetPlayerChange": "crowdypy.wire",
+    "FleetPlayerChanged": "crowdypy.fleet",
+    "FleetPlayerChangedWhat": "crowdypy.fleet",
+    "FleetPlayerRead": "crowdypy.domains.fleet_sessions",
+    "PlayerChange": "crowdypy.domains.fleet_sessions",
+    "PlayerChanges": "crowdypy.domains.fleet_sessions",
+    "PLAYER_CHANGES_MAX_USER_IDS": "crowdypy.domains.fleet_sessions",
+    "EXEC_START_FAILED": "crowdypy.domains.exec",
+    "ExecHeldBack": "crowdypy.domains.exec",
+    "ExecHeldBackInstance": "crowdypy.domains.exec",
+    "REDIRECT_NOT_FOLLOWED": "crowdypy.graphql",
     # the addresses a client could not reach, and what a re-discovery did
     "RediscoverResult": "crowdypy.reach",
     "UnreachableAddresses": "crowdypy.reach",
@@ -416,6 +430,9 @@ if TYPE_CHECKING:
         EXEC_PASS_REQUIRED as EXEC_PASS_REQUIRED,
     )
     from crowdypy.domains.exec import (
+        EXEC_START_FAILED as EXEC_START_FAILED,
+    )
+    from crowdypy.domains.exec import (
         CrowdyExecError as CrowdyExecError,
     )
     from crowdypy.domains.exec import (
@@ -423,6 +440,18 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.exec import (
         ExecCallAsPolicy as ExecCallAsPolicy,
+    )
+    from crowdypy.domains.exec import (
+        ExecHeldBack as ExecHeldBack,
+    )
+    from crowdypy.domains.exec import (
+        ExecHeldBackInstance as ExecHeldBackInstance,
+    )
+    from crowdypy.domains.fleet_sessions import (
+        PLAYER_CHANGES_MAX_USER_IDS as PLAYER_CHANGES_MAX_USER_IDS,
+    )
+    from crowdypy.domains.fleet_sessions import (
+        FleetPlayerRead as FleetPlayerRead,
     )
     from crowdypy.domains.fleet_sessions import (
         FleetServer as FleetServer,
@@ -435,6 +464,12 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.fleet_sessions import (
         FleetSessionsAPI as FleetSessionsAPI,
+    )
+    from crowdypy.domains.fleet_sessions import (
+        PlayerChange as PlayerChange,
+    )
+    from crowdypy.domains.fleet_sessions import (
+        PlayerChanges as PlayerChanges,
     )
     from crowdypy.domains.fleet_sessions import fleet_current_server as fleet_current_server
     from crowdypy.domains.game_apps import (
@@ -850,6 +885,12 @@ if TYPE_CHECKING:
         FleetPlayer as FleetPlayer,
     )
     from crowdypy.fleet import (
+        FleetPlayerChanged as FleetPlayerChanged,
+    )
+    from crowdypy.fleet import (
+        FleetPlayerChangedWhat as FleetPlayerChangedWhat,
+    )
+    from crowdypy.fleet import (
         FleetPlayerToken as FleetPlayerToken,
     )
     from crowdypy.fleet import (
@@ -860,6 +901,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.fleet import (
         FleetSession as FleetSession,
+    )
+    from crowdypy.graphql import (
+        REDIRECT_NOT_FOLLOWED as REDIRECT_NOT_FOLLOWED,
     )
     from crowdypy.graphql import (
         AsyncGraphQLClient as AsyncGraphQLClient,
@@ -974,6 +1018,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.utils import (
         validate_crowdy_uuid as validate_crowdy_uuid,
+    )
+    from crowdypy.wire import (
+        FleetPlayerChange as FleetPlayerChange,
     )
     from crowdypy.world import (
         ActorClient as ActorClient,
