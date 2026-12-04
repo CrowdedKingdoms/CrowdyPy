@@ -41,6 +41,10 @@ def _show(repo: Path, commit: str, path: str) -> bytes | None:
         ("tests/fixtures/exec-client-frames.json", "test/unit/fixtures/exec-client-frames.json"),
         ("tests/fixtures/voice-frames.json", "test/unit/fixtures/voice-frames.json"),
         ("tests/fixtures/kit-protocol.json", "test/unit/fixtures/kit-protocol.json"),
+        (
+            "tests/fixtures/fleet-v0.52-frames.json",
+            "test/unit/fixtures/fleet-v0.52-frames.json",
+        ),
     ],
 )
 def test_crowdyjs_fixture_unchanged(ours: str, theirs: str) -> None:
@@ -56,7 +60,13 @@ def test_crowdyjs_fixture_unchanged(ours: str, theirs: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["exec-client-frames.json", "voice-frames.json", "kit-protocol.json"]
+    "name",
+    [
+        "exec-client-frames.json",
+        "voice-frames.json",
+        "kit-protocol.json",
+        "fleet-v0.52-frames.json",
+    ],
 )
 def test_fixture_matches_the_vendored_crowdycpp_copy(name: str) -> None:
     ours = (ROOT / "tests/fixtures" / name).read_bytes()

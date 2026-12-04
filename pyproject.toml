@@ -119,20 +119,20 @@ environment = { OPENSSL_ROOT_DIR = "C:/vcpkg/installed/x64-windows-static-md" }
 # --------------------------------------------------------------------------------------
 
 [tool.crowdypy.crowdyjs]
-version = "18.43.0"
-commit = "6c7ee79d9cc1e5ee0a26b216a89c9ce363a8d260"
+version = "18.44.0"
+commit = "aa13593c6d4071bd5af5f12d95fab5c490a52a03"
 
 [tool.crowdypy.crowdycpp]
-version = "0.97.1"
-tag = "dev/v0.97.1"
-commit = "4fa5887789e348df6e1d51164299c05b75e273fe"
-tree-sha256 = "9a482ac41f338ebe4e46ab7940593ce0dce974860fee5895c9af2cf1c7a29186"
+version = "0.98.0"
+tag = "dev/v0.98.0"
+commit = "0621137057ef1681741771d5dac1ae0dc63d0101"
+tree-sha256 = "9e0b681249d049d1c5b90e873cb7703930dc22f0bb925e9622b95b325f5131ba"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
 # scripts/schema_sync.py, which records these hashes and re-derives them in CI.
 [tool.crowdypy.graphql]
-schema-sha256 = "9f466f4f63c2ede4f9016a9e0af780df0814edc3e255059c8ec0b063f185c292"
-operations-sha256 = "c736f4c78e1b8d117939c9d35e1a06cc2bc51942f1fdcbfd5262627bb5a9f5ed"
+schema-sha256 = "b4bf078037ca093033d8c2975ab8b9a4e5ee2a801076282b27d8acbfa4e41e07"
+operations-sha256 = "1ddfcccd2ba1fa38b45a9f9cc390fee5fa8cb95055e623e29da5b024c93aa859"
 
 # The SDL the docs site publishes. scripts/schema_drift.py compares the snapshot against it
 # on a schedule; nothing on the per-commit path reads the network.
