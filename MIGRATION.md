@@ -7,7 +7,8 @@ new minor may change the API. Read the section for every minor you skip.
 
 Refusals that name their player and notices that a carried player changed, for a fleet session on realtime
 servers v0.52.0, and what Application API v2.97.0 and ck-exec 0.28.0 add. Vendors CrowdyCPP 0.98.0 and syncs
-CrowdyJS 18.44.0's schema and operations. All three server releases are on dev since December 3, 2026. Test and
+CrowdyJS 18.44.0's schema and operations. Application API v2.97.0 and ck-exec 0.28.0 are
+on dev since December 2, 2026, and realtime servers v0.52.0 since December 3, 2026. Test and
 production run realtime servers v0.51.0, Application API v2.96.1, and ck-exec 0.27.0. The release ran live on dev
 on December 4, 2026 (57 checks, twice).
 

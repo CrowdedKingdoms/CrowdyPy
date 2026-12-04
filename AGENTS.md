@@ -573,8 +573,8 @@ frame `0x06` on a server connection. An app's setting makes `call_as` need one.
 ## Named refusals, player notices and Application API v2.97.0 (0.44.0)
 
 0.44.0 vendors CrowdyCPP 0.98.0 (`dev/v0.98.0`, 0621137) with the pin at CrowdyJS 18.44.0
-(`dev/v18.44.0`, aa13593), for realtime servers v0.52.0, Application API v2.97.0 and ck-exec
-0.28.0, all on dev since 2026-12-03. Test and prod run realtime servers v0.51.0, Application
+(`dev/v18.44.0`, aa13593), for realtime servers v0.52.0 (on dev since 2026-12-03), Application API v2.97.0 and ck-exec
+0.28.0 (both on dev since 2026-12-02). Test and prod run realtime servers v0.51.0, Application
 API v2.96.1 and ck-exec 0.27.0. CrowdyCPP's `MIGRATION.md` 0.98.0 entry is the list of what
 changed in the core; read it before a change here.
 

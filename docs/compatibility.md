@@ -34,8 +34,8 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
-- 0.44.0 follows realtime servers v0.52.0, Application API v2.97.0, and ck-exec 0.28.0, which are on dev since
-  December 3, 2026. Test and production run realtime servers v0.51.0, Application API v2.96.1, and ck-exec
+- 0.44.0 follows realtime servers v0.52.0 (on dev since December 3, 2026), Application API v2.97.0, and ck-exec
+  0.28.0 (both on dev since December 2, 2026). Test and production run realtime servers v0.51.0, Application API v2.96.1, and ck-exec
   0.27.0. It ran live on dev on December 4, 2026 (`docs/e2e-coverage.md`).
   - **Realtime servers v0.52.0:** a fleet session's refusals that name their player (`send_refused` with
     `named`, the player on `generic_error`'s notification, `not_present` on a busy session) and the
