@@ -45,6 +45,11 @@ earlier API again without the new field.
 - **`named_refusals=False` and `player_notices=False` restore what 0.43.0 did.**
 - **`FleetSendRefused` has four more fields.** Code that compares one with a value it built from four
   arguments now compares `named`, `carried`, `heartbeat`, and `message_type` too.
+- **A batch's error row carries two more things.** For a server that reads a `FleetBatch`'s columns: the second
+  extra of a `GENERIC_ERROR` row is bits, 1 for a frame that verified and 2 more for a verified refusal that
+  names what it was for, so it is 3 where it was 1 on realtime servers v0.52.0. The fourth extra is the player's
+  game token id, or 0. `notification.verified` reads the row as before. A send-refused row's fourth extra holds
+  `named`, `carried`, `heartbeat`, and the message's type, and a notice is a row of type 61.
 - **A redirect is refused.** A client whose `http_client` follows redirects used to follow one. It now raises
   `CrowdyHttpError` with `REDIRECT_NOT_FOLLOWED`.
 - **A hub call refused `START_FAILED` is sent once.** The Game Kit used to send an `Unavailable` call again when

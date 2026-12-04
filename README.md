@@ -989,6 +989,9 @@ server before v0.52.0. It needs Application API v2.97.0.
   `player_changed` handler they are dropped. Each refusal is 8 bytes longer and each notice
   is a datagram, and both count as data out.
 - **`named_refusals=False` and `player_notices=False` restore what 0.43.0 did.**
+- **A server that reads a batch's columns** finds 3 where it found 1 in the second extra of
+  an error row for a verified refusal that names what it was for: bit 0 says the frame
+  verified and bit 1 that it is named. `notification.verified` reads it as before.
 - **On any server, four calls now need Application API v2.97.0:** `voxels.count`,
   `usage.app_graphql_operations`, `exec.instances`, and `exec.status`. An earlier API
   refuses them with HTTP 400. `voxels.list_by_distance` makes one extra request for each
