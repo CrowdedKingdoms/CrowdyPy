@@ -62,6 +62,7 @@ the readers in :mod:`crowdypy.errors`:
 from __future__ import annotations
 
 import builtins  # FleetSessionsAPI.list shadows the builtin in the class's annotations
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -69,6 +70,7 @@ import msgspec
 
 from crowdypy._generated import inputs
 from crowdypy._generated import operations as ops
+from crowdypy._scrub import token_problem
 from crowdypy._server_only import (
     assert_organization_server,
     assert_organization_server_for_org_token,
@@ -90,6 +92,8 @@ __all__ = [
 
 #: The most player ids one :meth:`FleetSessionsAPI.player_changes` call names.
 PLAYER_CHANGES_MAX_USER_IDS = 1_000
+
+_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
 
 # The bits of a ``player_changed`` notice's ``what`` (``crowdypy.wire.FleetPlayerChange``),
 # kept as numbers here so this module loads no native code.
@@ -223,21 +227,14 @@ class FleetPlayerRead(msgspec.Struct, frozen=True, kw_only=True):
     app_state: dict[str, Any] | None = None
 
 
-def _not_a_token(token: object) -> str:
-    """What was given where a token belongs, described and never shown: the value would
-    otherwise be in the error's message, and messages are logged."""
-    if isinstance(token, str):
-        return "an empty string"
-    return "None" if token is None else f"a value of type {type(token).__name__}"
-
-
 def _player_id(value: object) -> str:
     """A player's user id as the decimal string a BigInt travels as. What is not one is
     described and never shown: a token given where an id belongs must not reach a message."""
     if isinstance(value, int) and not isinstance(value, bool):
         return str(value)
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        return value.strip()
+    # ASCII digits with at most one sign: what a BigInt is on the wire.
+    if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value.strip(" \t\n\r")):
+        return value.strip(" \t\n\r")
     given = (
         f"a string of {len(value)} characters"
         if isinstance(value, str)
@@ -545,17 +542,20 @@ class FleetSessionsAPI(Domain):
         read. Left out: teams and channels, contacts and blocks, and app state. The
         communication settings are read only when ``comm`` is asked for.
 
-        Raises :class:`ValueError` before any request for a token that is not a string
-        with something in it (the message says what kind of value it was, never the value)
-        and for a ``what`` that selects nothing; and
+        Raises :class:`ValueError` before any request for a token that is not a string of
+        visible ASCII characters with no white space (the message says what kind of value
+        it was, never the value: a line break at the end of a token read from a file is
+        the usual cause) and for a ``what`` that selects nothing; and
         :class:`crowdypy.errors.CrowdyGraphQLError` as the single reads do:
         ``UNAUTHENTICATED`` for a token that expired or was revoked, ``FORBIDDEN`` for a
         player without access to the app.
         """
-        if not isinstance(token, str) or not token:
+        problem = token_problem(token)
+        if problem is not None:
+            # Described and never shown, and checked before the transport sees it.
             raise ValueError(
-                "fleet_sessions.read_player takes the player's app token, and was given "
-                f"{_not_a_token(token)}"
+                "fleet_sessions.read_player takes the player's app token, a string of visible "
+                f"ASCII characters with no white space, and was given {problem}"
             )
         selected = _selection(what)
         if not selected:

@@ -401,7 +401,7 @@ async def test_read_player_refuses_a_token_that_is_not_one_and_never_shows_the_v
     ):
         with pytest.raises(ValueError) as raised:
             await fleet_sessions.read_player(7, wrong)  # type: ignore[arg-type]
-        assert str(raised.value).endswith(how)
+        assert str(raised.value).endswith(f"was given {how}")
         assert PLAYER_TOKEN not in str(raised.value)
         assert "12345678901234567890" not in str(raised.value)
     assert requests == []
@@ -1209,3 +1209,19 @@ def test_without_field_takes_out_exactly_the_one_field() -> None:
     ):
         with pytest.raises(ValueError):
             without_field(operation_of(bad), "a", "x")
+
+
+async def test_player_changes_takes_ascii_digits_with_at_most_one_sign() -> None:
+    graphql, requests, _ = stubbed(lambda sent: {"data": {"playerChanges": CHANGES}}, ORG_TOKEN)
+    fleet_sessions = FleetSessionsAPI(graphql)
+    await fleet_sessions.player_changes(7, ["77", " 78\n", 79, "-5"])
+    assert requests[0].variables["userIds"] == ["77", "78", "79", "-5"]
+    # What the server would refuse is refused here, described and never shown: two signs,
+    # digits outside ASCII, a sign alone, a number with a point or an exponent.
+    for wrong in ("--5", "-", "+5", "٧٧", "７７", "5.0", "5e3", "0x10", "5 5", ""):
+        with pytest.raises(ValueError) as raised:
+            await fleet_sessions.player_changes(7, [wrong])
+        assert f"a string of {len(wrong)} characters" in str(raised.value)
+        if wrong:
+            assert wrong not in str(raised.value)
+    assert len(requests) == 1

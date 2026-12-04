@@ -31,6 +31,7 @@ from websockets.asyncio.server import ServerConnection, serve
 
 import crowdypy
 from crowdypy import _no_redirect, exec_gateway
+from crowdypy import _scrub as scrub
 from crowdypy._dropped_read import got_no_answer, is_dropped_read
 from crowdypy._sync.graphql import GraphQLClient
 from crowdypy.auth_state import AuthState
@@ -364,19 +365,22 @@ def forms_of(token: str) -> dict[str, str]:
         "a mix of both, digits of either case": mixed,
         "only its first character encoded": f"%{ord(token[0]):02x}{token[1:]}",
         "only its last character encoded": f"{token[:-1]}%{ord(token[-1]):02X}",
+        "percent-encoded twice": quote(upper, safe=""),
+        "percent-encoded three times, lower case": quote(quote(upper, safe=""), safe="").lower(),
+        "its slash encoded twice and the rest as it is": token.replace("/", "%252f"),
     }
 
 
 def test_the_connect_token_is_taken_out_in_every_form() -> None:
     token = "tok/en=connect+token~1"
     forms = forms_of(token)
-    assert len(set(forms.values())) == 8
+    assert len(set(forms.values())) == 11
     for how, written in forms.items():
         text = f"GET /v1/connect?x={written}&y=1 failed"
-        scrubbed = exec_gateway._scrub(text, token)
+        scrubbed = scrub.scrub_secret(text, token)
         assert scrubbed == "GET /v1/connect?x=<token>&y=1 failed", how
         # Twice in one text, and beside itself.
-        assert exec_gateway._scrub(f"{written} {written}{written}", token) == (
+        assert scrub.scrub_secret(f"{written} {written}{written}", token) == (
             "<token> <token><token>"
         ), how
     # What only looks like it stays as it is.
@@ -386,19 +390,19 @@ def test_the_connect_token_is_taken_out_in_every_form() -> None:
         token.upper(),
         token.replace("/", "%2G"),
         token.replace("/", "%2"),
-        quote(token, safe="").replace("%2F", "%252F"),
+        quote(token, safe="").replace("%2F", "%2F5"),
         "tok/en=connect+token~2",
         "",
     ):
-        assert exec_gateway._scrub(f"x {near} y", token) == f"x {near} y", near
+        assert scrub.scrub_secret(f"x {near} y", token) == f"x {near} y", near
     # Nothing to look for, or too little to tell from ordinary text: the text is kept.
-    assert exec_gateway._scrub("a t b", "t") == "a t b"
-    assert exec_gateway._scrub("text", None) == "text"
-    assert exec_gateway._scrub("", token) == ""
+    assert scrub.scrub_secret("a t b", "t") == "a t b"
+    assert scrub.scrub_secret("text", None) == "text"
+    assert scrub.scrub_secret("", token) == ""
     # A token with characters outside ASCII is found by its bytes.
     accented = "tökén-ségrét"
     for written in (accented, quote(accented, safe=""), quote(accented, safe="").lower()):
-        assert exec_gateway._scrub(f"x {written} y", accented) == "x <token> y", written
+        assert scrub.scrub_secret(f"x {written} y", accented) == "x <token> y", written
 
 
 @pytest.mark.parametrize("how", list(forms_of("tok/en=connect+token~1")))
@@ -479,7 +483,10 @@ async def test_a_refused_upgrade_and_a_failed_connect_show_no_connect_token() ->
     for text in (token, quote(token, safe=""), "wss://gw.example.test/v1/connect?token=x"):
         assert exec_gateway._cause(endpoint, OSError(f"cannot reach {text}")) is None
     clean = OSError("[Errno 111] Connect call failed ('127.0.0.1', 1)")
-    assert exec_gateway._cause(endpoint, clean) is clean
+    kept = exec_gateway._cause(endpoint, clean)
+    assert kept is clean
+    # A cause that is kept has no traceback: the socket library's frames hold the URL.
+    assert kept.__traceback__ is None
     assert exec_gateway._socket_text(endpoint, OSError(f"x {quote(token, safe='').lower()} y")) == (
         "x <token> y"
     )
@@ -619,3 +626,640 @@ def test_what_exposes_a_credential_on_purpose_is_named() -> None:
     # to its file (mode 0600).
     assert MemoryTokenStore(SECRET).get() == SECRET
     assert "path" in vars(FileTokenStore("/tmp/never-written"))
+
+
+# ---------------------------------------------------------------- a token a header cannot carry
+
+#: Tokens as an integrator reads them from a file or an environment variable without
+#: stripping them. The stripped token is the valid one; none of these can travel in a header.
+MALFORMED = {
+    "a trailing line break": f"{PLAYER}\n",
+    "a leading space": f" {PLAYER}",
+    "a control character": f"{PLAYER[:20]}\x07{PLAYER[20:]}",
+    "a byte-order mark": f"\ufeff{PLAYER}",
+    "a carriage return and a line break": f"{PLAYER}\r\n",
+    "a tab inside": f"{PLAYER[:10]}\t{PLAYER[10:]}",
+}
+
+
+def every_text_of(error: BaseException | None) -> str:
+    """Everything a log or a crash report shows of an error: its text, its repr, and the
+    same of whatever it is chained from, as far as the chain goes."""
+    shown: list[str] = []
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        shown += [str(error), repr(error), repr(getattr(error, "args", ()))]
+        cause = getattr(error, "cause", None)
+        if isinstance(cause, BaseException):
+            shown += [str(cause), repr(cause)]
+        nexts = [error.__cause__, error.__context__]
+        error = next((e for e in nexts if e is not None), None)
+    return " ".join(shown)
+
+
+def logged(caplog: pytest.LogCaptureFixture) -> str:
+    """Every captured record, as its message, its arguments and its formatted line."""
+    lines = []
+    for record in caplog.records:
+        lines += [record.getMessage(), repr(record.args), repr(record.msg)]
+        if record.exc_info and record.exc_info[1] is not None:
+            lines.append(every_text_of(record.exc_info[1]))
+    return " ".join(lines) + caplog.text
+
+
+def counting_client(
+    responder: Any, token: str | None = SECRET
+) -> tuple[AsyncGraphQLClient, list[httpx.Request], list[Any], AuthState]:
+    """A transport with an unreachable handler that asks after three requests in a row got
+    no answer. Returns it with the requests that left, what the handler was told, and the
+    session."""
+    left: list[httpx.Request] = []
+    told: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        left.append(request)
+        return responder(request)
+
+    session = session_with(token)
+    graphql = AsyncGraphQLClient(
+        session,
+        endpoint=ENDPOINT,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    async def unreachable(gone: Any) -> None:
+        told.append(gone)
+
+    graphql.set_unreachable_handler(unreachable, 3)
+    return graphql, left, told, session
+
+
+def answers(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"data": {"__typename": "Query"}})
+
+
+def refuses_to_connect(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("All connection attempts failed", request=request)
+
+
+@pytest.mark.parametrize("how", list(MALFORMED))
+async def test_a_bearer_a_header_cannot_carry_is_refused_and_never_shown(
+    how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = MALFORMED[how]
+    graphql, left, told, _ = counting_client(answers)
+    fleet_sessions = FleetSessionsAPI(graphql)
+    errors: list[BaseException] = []
+    # Three in a row, through each way a request takes a bearer of its own.
+    for call in (
+        lambda: graphql.query("{ __typename }", bearer=token),
+        lambda: graphql.request(crowdypy._generated.operations.FLEET_PLAYER_READ, {}, bearer=token),
+        lambda: fleet_sessions.read_player(7, token),
+    ):
+        with pytest.raises(
+            ValueError, match="visible ASCII characters with no white space"
+        ) as raised:
+            await call()
+        errors.append(raised.value)
+    # Nothing was sent, and three in a row are not three requests the endpoint did not
+    # answer: no re-discovery, and the count is where it was.
+    assert left == []
+    assert told == []
+    assert graphql._unreachable_count == 0
+    # The token is nowhere: not in the error's text or repr, not in what it is chained
+    # from, and not in any log record.
+    shown = " ".join(every_text_of(error) for error in errors) + logged(caplog)
+    assert PLAYER not in shown, how
+    assert token not in shown, how
+    for error in errors:
+        assert error.__cause__ is None
+        assert error.__context__ is None
+        assert f"a string of {len(token)} characters" in str(error)
+    # The client goes on with its own token.
+    await graphql.query("{ __typename }")
+    assert left[0].headers["authorization"] == f"Bearer {SECRET}"
+
+
+@pytest.mark.parametrize("how", list(MALFORMED))
+async def test_the_clients_own_token_is_held_to_the_same_rule(
+    how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = MALFORMED[how].replace(PLAYER, SECRET).replace(PLAYER[:20], SECRET[:20])
+    token = token.replace(PLAYER[20:], SECRET[20:]).replace(PLAYER[:10], SECRET[:10])
+    token = token.replace(PLAYER[10:], SECRET[10:])
+    assert SECRET[:10] in token
+    graphql, left, told, session = counting_client(answers, token)
+    errors = []
+    for _ in range(4):
+        with pytest.raises(crowdypy.errors.CrowdyProtocolError) as raised:
+            await graphql.query("{ __typename }")
+        errors.append(raised.value)
+    assert left == []
+    assert told == [], "four in a row do not start a re-discovery"
+    assert graphql._unreachable_count == 0
+    shown = " ".join(every_text_of(error) for error in errors) + logged(caplog)
+    assert SECRET not in shown, how
+    assert SECRET[:10] not in shown, how
+    assert token not in shown, how
+    for error in errors:
+        assert (error.__cause__, error.__context__, error.cause) == (None, None, None)
+        assert "the request was not sent" in str(error)
+        assert not got_no_answer(error)
+        assert not is_dropped_read(error)
+    # With the token as it should be, the same client's requests go out.
+    session.set_token(SECRET)
+    await graphql.query("{ __typename }")
+    assert left[0].headers["authorization"] == f"Bearer {SECRET}"
+
+
+async def test_a_request_that_never_left_neither_counts_nor_clears_the_count(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    bad = f"{SECRET}\n"
+    graphql, left, told, session = counting_client(refuses_to_connect)
+    # Two requests the endpoint did not answer.
+    for _ in range(2):
+        with pytest.raises(crowdypy.errors.CrowdyNetworkError):
+            await graphql.query("{ __typename }")
+    assert graphql._unreachable_count == 2
+    # Malformed tokens in between, the client's own and a request's: the count stays at two.
+    session.set_token(bad)
+    for _ in range(3):
+        with pytest.raises(crowdypy.errors.CrowdyProtocolError):
+            await graphql.query("{ __typename }")
+    session.set_token(SECRET)
+    for _ in range(3):
+        with pytest.raises(ValueError):
+            await graphql.query("{ __typename }", bearer=bad)
+    assert graphql._unreachable_count == 2
+    assert told == []
+    # The third request that got no answer is the one that asks.
+    with pytest.raises(crowdypy.errors.CrowdyNetworkError):
+        await graphql.query("{ __typename }")
+    assert len(told) == 1
+    assert told[0].failures == 3
+    assert len(left) == 3
+    assert SECRET not in logged(caplog) + repr(told)
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        lambda request: httpx.LocalProtocolError(f"Illegal header value b'Bearer {SECRET}\\n'"),
+        lambda request: UnicodeEncodeError(
+            "ascii", f"Bearer \ufeff{SECRET}", 7, 8, "ordinal not in range(128)"
+        ),
+    ],
+    ids=["LocalProtocolError", "UnicodeEncodeError"],
+)
+async def test_what_the_http_client_refuses_before_sending_is_never_shown(
+    refusal: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A header the HTTP client will not carry that the SDK did not check: one of the
+    # caller's client's own. The library's error names the header's whole value.
+    caplog.set_level(logging.DEBUG)
+
+    def refuses(request: httpx.Request) -> httpx.Response:
+        raise refusal(request)
+
+    graphql, _, told, _ = counting_client(refuses)
+    errors = []
+    for _ in range(4):
+        with pytest.raises(crowdypy.errors.CrowdyProtocolError) as raised:
+            await graphql.query("{ __typename }")
+        errors.append(raised.value)
+    assert told == []
+    assert graphql._unreachable_count == 0
+    for error in errors:
+        assert str(error).startswith("the request was not sent: the HTTP client refused it")
+        assert (error.__cause__, error.__context__, error.cause) == (None, None, None)
+        assert not got_no_answer(error)
+    assert SECRET not in " ".join(every_text_of(error) for error in errors) + logged(caplog)
+
+
+def test_the_blocking_client_holds_a_token_to_the_same_rule(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    left: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        left.append(request)
+        return httpx.Response(200, json={"data": {}})
+
+    session = session_with(f"{SECRET}\n")
+    graphql = GraphQLClient(
+        session, endpoint=ENDPOINT, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with pytest.raises(crowdypy.errors.CrowdyProtocolError) as own:
+        graphql.query("{ __typename }")
+    session.set_token(SECRET)
+    with pytest.raises(ValueError) as given:
+        graphql.query("{ __typename }", bearer=f" {PLAYER}")
+    assert left == []
+    shown = every_text_of(own.value) + every_text_of(given.value) + logged(caplog)
+    assert SECRET not in shown
+    assert PLAYER not in shown
+    assert (own.value.__context__, given.value.__context__) == (None, None)
+
+
+async def test_the_rediscovery_question_never_logs_a_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from crowdypy.rediscover import create_bootstrap_rediscover
+
+    caplog.set_level(logging.DEBUG)
+    asked: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        raise httpx.LocalProtocolError(f"Illegal header value b'Bearer {SECRET}\\n'")
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    # A token that cannot travel in a header: the question is not asked.
+    malformed = create_bootstrap_rediscover(
+        "https://ck.example.test", lambda: f"{SECRET}\n", app_id="7", http_client=http
+    )
+    assert await malformed("7") is None
+    assert asked == []
+    # A request the HTTP client refuses for another header: its text is not logged.
+    refused = create_bootstrap_rediscover(
+        "https://ck.example.test", lambda: SECRET, app_id="7", http_client=http
+    )
+    assert await refused("7") is None
+    assert len(asked) == 1
+    assert SECRET not in logged(caplog)
+    assert "cannot travel in a header" in caplog.text
+    assert "refused the request before sending" in caplog.text
+
+
+def test_what_is_wrong_with_a_token_is_said_without_the_token() -> None:
+    problem = scrub.token_problem
+    assert problem(SECRET) is None
+    assert problem("!~") is None  # the ends of visible ASCII
+    assert problem(None) == "None"
+    assert problem("") == "an empty string"
+    assert problem(5) == "a value of type int"
+    assert problem(SECRET.encode()) == "a value of type bytes"
+    assert problem(f"{SECRET}\n") == "a string of 65 characters that holds white space (at its end)"
+    assert (
+        problem(f" {SECRET}") == "a string of 65 characters that holds white space (at its start)"
+    )
+    assert problem(f"a b{SECRET}") == "a string of 67 characters that holds white space"
+    assert problem(f"{SECRET}\x00") == (
+        "a string of 65 characters that holds a control character (at its end)"
+    )
+    assert problem(f"\ufeff{SECRET}\x7f \n") == (
+        "a string of 68 characters that holds white space and a control character and a "
+        "character outside ASCII (at its start and at its end)"
+    )
+    for token in (f"{SECRET}\n", f"\ufeff{SECRET}", f"{SECRET[:5]}\t{SECRET[5:]}"):
+        said = problem(token)
+        assert said is not None
+        assert SECRET[:5] not in said
+
+
+# ---------------------------------------------------------------- one rule for a hub's texts
+
+
+def test_whatever_follows_token_in_a_query_is_taken_out_however_it_was_quoted() -> None:
+    # The rule that needs no knowledge of the token: it catches one that was cut short,
+    # encoded twice or escaped, which the whole-token rule cannot.
+    for quoted, kept in (
+        ("GET /v1/connect?token=abc123 HTTP/1.1", "GET /v1/connect?token=<token> HTTP/1.1"),
+        ("/v1/connect?a=1&token=abc123&b=2", "/v1/connect?a=1&token=<token>&b=2"),
+        ("/v1/connect?TOKEN=abc123", "/v1/connect?TOKEN=<token>"),
+        ("/v1/connect%3Ftoken%3Dabc123 refused", "/v1/connect%3Ftoken%3D<token> refused"),
+        ("/v1/connect%3ftoken%3dabc%2F123", "/v1/connect%3ftoken%3d<token>"),
+        ("/v1/connect%253Ftoken%253Dabc%252F123 x", "/v1/connect%253Ftoken%253D<token> x"),
+        ("a=1%26token%3Dabc123", "a=1%26token%3D<token>"),
+        ("href='/v1/connect?a=1&amp;token=abc123'", "href='/v1/connect?a=1&amp;token=<token>'"),
+        ("/v1/connect?a=1;token=abc123", "/v1/connect?a=1;token=<token>"),
+        ("no query here: token abc123", "no query here: token abc123"),
+        ("?tokens=5 and ?mytoken=5", "?tokens=5 and ?mytoken=5"),
+    ):
+        assert scrub.scrub_token_query(quoted) == kept, quoted
+        assert scrub.shown(quoted, None) == kept
+    # Both rules together, and neither marks a text twice.
+    token = "tok/en=connect+token~1"
+    both = f"/v1/connect?token={token} and again {quote(token, safe='')}"
+    assert scrub.shown(both, token) == "/v1/connect?token=<token> and again <token>"
+    assert scrub.holds_secret(both, token)
+    assert not scrub.holds_secret("nothing here", token)
+
+
+async def test_a_refused_upgrade_that_quotes_the_url_cut_short_or_encoded_twice() -> None:
+    token = "tok/en=connect+token~1"
+    twice = quote(quote(token, safe=""), safe="")
+    bodies = {
+        "cut short": f"bad request /v1/connect?token={quote(token, safe='')[:9]}",
+        "encoded twice": f"bad request /v1/connect%3Ftoken%3D{twice}",
+        "entity-escaped": f"<a href='/v1/connect?v=1&amp;token={quote(token, safe='')}'>",
+        "the token alone, encoded twice": f"no session for {twice}",
+    }
+    for how, body in bodies.items():
+
+        def refuse(connection: ServerConnection, request: Any, body: str = body) -> Any:
+            return connection.respond(HTTPStatus.BAD_REQUEST, body)
+
+        async def never(connection: ServerConnection) -> None:  # pragma: no cover
+            await connection.wait_closed()
+
+        async with serve(never, "127.0.0.1", 0, process_request=refuse) as server:
+            port = server.sockets[0].getsockname()[1]
+            with pytest.raises(CrowdyExecError) as raised:
+                await AsyncExecConnection.open(f"ws://127.0.0.1:{port}", token)
+        text = every_text_of(raised.value)
+        assert "<token>" in text, how
+        for piece in (token, quote(token, safe=""), twice, quote(token, safe="")[:9], "tok%"):
+            assert piece not in text, (how, piece)
+        assert raised.value.__context__ is None, how
+
+
+def test_the_scrub_leaves_no_secret_in_the_re_cache() -> None:
+    import re
+
+    token = "cache-probe/" + "Q" * 40
+    assert (
+        scrub.scrub_secret(f"x {token} y {quote(token, safe='')}", token) == "x <token> y <token>"
+    )
+    assert scrub.shown(f"?token={token}", token) == "?token=<token>"
+    cached = " ".join(repr(key) for name in ("_cache", "_cache2") for key in getattr(re, name, {}))
+    assert "cache-probe" not in cached
+    assert "Q" * 40 not in cached
+
+
+# ---------------------------------------------------------------- nothing rides as context
+
+
+async def test_a_failed_send_carries_no_library_error_that_holds_the_token() -> None:
+    token = "tok/en=connect+token~1"
+    gateway = Gateway("host-a")
+    async with serve(gateway.handle, "127.0.0.1", 0) as server:
+        gateway.port = next(iter(server.sockets)).getsockname()[1]
+        connection = await AsyncExecConnection.open(f"ws://127.0.0.1:{gateway.port}", token)
+
+        class Closed:
+            """The connection's socket, closed by a gateway that quoted the token."""
+
+            async def send(self, data: bytes) -> None:
+                raise OSError(
+                    f"closed: 4403 access ended for /v1/connect?token={quote(token, safe='')}"
+                )
+
+            async def close(self) -> None:
+                return None
+
+        real = connection._ws
+        connection._ws = Closed()  # type: ignore[assignment]
+        with pytest.raises(CrowdyExecError) as raised:
+            await connection.call("combat", "m1", "hit")
+        assert raised.value.message == "Unavailable: sending to the execution host failed"
+        assert (raised.value.__cause__, raised.value.__context__, raised.value.cause) == (
+            None,
+            None,
+            None,
+        )
+        assert token not in every_text_of(raised.value)
+        assert quote(token, safe="") not in every_text_of(raised.value)
+
+        # An error whose text is clean is still the cause, and still not the context.
+        class Broken(Closed):
+            async def send(self, data: bytes) -> None:
+                raise OSError("broken pipe")
+
+        connection._ws = Broken()  # type: ignore[assignment]
+        with pytest.raises(CrowdyExecError) as clean:
+            await connection.call("combat", "m1", "hit")
+        assert isinstance(clean.value.__cause__, OSError)
+        assert clean.value.__context__ is None
+        assert clean.value.__cause__.__traceback__ is None
+        connection._ws = real
+        await connection.close()
+
+
+def test_the_blocking_connections_failed_send_carries_no_context() -> None:
+    token = "tok/en=connect+token~1"
+    connection = ExecConnection(
+        lambda: ExecEndpoint(gateway_url="ws://127.0.0.1:1", token=token, host="h"), reconnect=False
+    )
+
+    class Closed:
+        def send(self, data: bytes) -> None:
+            raise OSError(f"closed: /v1/connect%3Ftoken%3D{quote(quote(token, safe=''), safe='')}")
+
+    connection._ws = Closed()  # type: ignore[assignment]
+    connection._endpoint = ExecEndpoint(gateway_url="ws://127.0.0.1:1", token=token, host="h")
+    with pytest.raises(CrowdyExecError) as raised:
+        connection.call("combat", "m1", "hit")
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    assert "tok" not in every_text_of(raised.value).replace("token", "")
+    connection._ws = None
+
+
+async def test_a_refused_subscription_redirect_carries_no_context(
+    two_servers: tuple[int, int, list[str], list[str]],
+) -> None:
+    first, second, _, _ = two_servers
+    subscriptions = GraphQLSubscriptions(f"ws://127.0.0.1:{first}/graphql", lambda: SECRET)
+    with pytest.raises(CrowdyRealtimeError) as raised:
+        await subscriptions.connect()
+    # The library's error holds the answer's headers, which say where the redirect pointed.
+    assert (raised.value.__cause__, raised.value.__context__) == (None, None)
+    assert str(second) not in every_text_of(raised.value)
+    await subscriptions.close()
+
+
+async def test_a_late_close_of_a_socket_is_scrubbed_with_the_token_it_was_opened_with() -> None:
+    # After a redial the connection holds another endpoint. A close of the socket that was
+    # opened with the first one quotes the first connect token.
+    first, second = "first/connect+token~1", "second/connect+token~2"
+    gateway = Gateway("host-a")
+    async with serve(gateway.handle, "127.0.0.1", 0) as server:
+        gateway.port = next(iter(server.sockets)).getsockname()[1]
+        connection = await AsyncExecConnection.open(f"ws://127.0.0.1:{gateway.port}", first)
+        reasons: list[str] = []
+        ended = asyncio.Event()
+        connection.on_access_ended(lambda reason: (reasons.append(reason), ended.set()))
+        connection._endpoint = ExecEndpoint(
+            gateway_url=f"ws://127.0.0.1:{gateway.port}", token=second, host="host-b"
+        )
+        gateway.end_access = f"ended {first}"
+        with pytest.raises(CrowdyExecError) as caught:
+            await connection.call("combat", "m1", "hit")
+        await asyncio.wait_for(ended.wait(), 3)
+        assert reasons == ["ended <token>"]
+        assert first not in every_text_of(caught.value)
+        await connection.close()
+
+
+# ---------------------------------------------------------------- the socket library's log
+
+
+def socket_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == "crowdypy.websockets"]
+
+
+async def test_with_debug_on_no_log_record_holds_a_hub_connect_token_or_a_pass(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = "tok/en=connect+token~1"
+    pass_ = "eyJ.a-players-pass." + "p" * 60
+    gateway = Gateway("host-a")
+    async with serve(
+        gateway.handle, "127.0.0.1", 0, logger=logging.getLogger("test.server")
+    ) as server:
+        gateway.port = next(iter(server.sockets)).getsockname()[1]
+        connection = await AsyncExecConnection.open_as_server(
+            f"ws://127.0.0.1:{gateway.port}", token
+        )
+        await connection.call("combat", "m1", "hit", {"weapon": 1})
+        reply = await connection.vouch(42, pass_)
+        assert reply.pass_invalid()
+        await connection.close()
+    records = socket_records(caplog)
+    # The library logged through the SDK's logger: the request line is there, without its
+    # query, and so are the frames, without their contents.
+    said = [record.getMessage() for record in records]
+    assert "> GET /v1/connect?token=<token> HTTP/1.1" in said
+    assert any(line.startswith("> BINARY <contents not shown>") for line in said)
+    assert not [
+        r for r in caplog.records if r.name.startswith("websockets") and "GET" in r.getMessage()
+    ]
+    client_side = " ".join(
+        f"{r.getMessage()} {r.msg!r} {r.args!r}" for r in caplog.records if r.name != "test.server"
+    )
+    for secret in (
+        token,
+        quote(token, safe=""),
+        "tok%2F",
+        pass_,
+        pass_.encode().hex()[:24],
+        "70" * 8,
+    ):
+        assert secret not in client_side, secret
+
+
+def test_with_debug_on_the_blocking_hub_connection_logs_no_connect_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = "tok/en=connect+token~1"
+    gateway = Gateway("host-sync")
+    ready = threading.Event()
+    loop = asyncio.new_event_loop()
+    state: dict[str, Any] = {}
+
+    async def run() -> None:
+        state["stop"] = loop.create_future()
+        async with serve(
+            gateway.handle, "127.0.0.1", 0, logger=logging.getLogger("test.server")
+        ) as server:
+            gateway.port = next(iter(server.sockets)).getsockname()[1]
+            ready.set()
+            await state["stop"]
+
+    thread = threading.Thread(target=loop.run_until_complete, args=(run(),), daemon=True)
+    thread.start()
+    assert ready.wait(5)
+    try:
+        connection = ExecConnection.open(f"ws://127.0.0.1:{gateway.port}", token)
+        assert connection.call("combat", "m1", "hit", {"weapon": 1})["host"] == "host-sync"
+        connection.close()
+    finally:
+        loop.call_soon_threadsafe(state["stop"].set_result, None)
+        thread.join(5)
+    said = [record.getMessage() for record in socket_records(caplog)]
+    assert "> GET /v1/connect?token=<token> HTTP/1.1" in said
+    client_side = " ".join(
+        f"{r.getMessage()} {r.msg!r} {r.args!r}" for r in caplog.records if r.name != "test.server"
+    )
+    assert token not in client_side
+    assert quote(token, safe="") not in client_side
+
+
+async def test_with_debug_on_no_log_record_holds_a_subscriptions_bearer(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    got: list[str] = []
+
+    async def accept(connection: ServerConnection) -> None:
+        async for message in connection:
+            got.append(str(message))
+            await connection.send('{"type":"connection_ack"}')
+
+    async with serve(
+        accept, "127.0.0.1", 0, subprotocols=["graphql-transport-ws"],  # type: ignore[list-item]
+        logger=logging.getLogger("test.server"),
+    ) as server:  # fmt: skip
+        port = next(iter(server.sockets)).getsockname()[1]
+        subscriptions = GraphQLSubscriptions(f"ws://127.0.0.1:{port}/graphql", lambda: SECRET)
+        await subscriptions.connect()
+        await subscriptions.close()
+    # The first message did carry the bearer, and the library logged the frame.
+    assert SECRET in got[0]
+    said = [record.getMessage() for record in socket_records(caplog)]
+    assert any(line.startswith("> TEXT <contents not shown>") for line in said)
+    client_side = " ".join(
+        f"{r.getMessage()} {r.msg!r} {r.args!r}" for r in caplog.records if r.name != "test.server"
+    )
+    # Neither the bearer nor its end, which an elided frame would show.
+    assert SECRET not in client_side
+    assert SECRET[-12:] not in client_side
+    assert "connection_init" not in client_side
+
+
+def test_the_socket_logs_filter_rewrites_every_kind_of_line() -> None:
+    logger = scrub.SOCKET_LOGGER
+    assert logger.name == "crowdypy.websockets"
+    seen: list[logging.LogRecord] = []
+
+    class Keep(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record)
+
+    handler = Keep(level=logging.DEBUG)
+    logger.addHandler(handler)
+    before = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        logger.debug("> GET %s HTTP/1.1", f"/v1/connect?token={SECRET}")
+        logger.debug("> %s: %s", "Authorization", f"Bearer {SECRET}")
+        logger.debug("> %s: %s", "Cookie", f"ck-lb={SECRET}")
+        logger.debug("> %s: %s", "Host", "gw.example.test")
+        logger.debug(
+            "> %s",
+            f'TEXT \'{{"type":"connection_init","payload":{{"Authorization":"Bearer {SECRET}"}}}}\' [150 bytes]',
+        )
+        logger.debug("< %s", f"CLOSE 4403 (private use) access ended {SECRET} [70 bytes]")
+        logger.debug("< %s", "BINARY 81 00 01 02 [4 bytes]")
+        logger.debug("the server said Bearer %s, twice", SECRET)
+        try:
+            raise OSError(f"cannot reach /v1/connect?token={SECRET}")
+        except OSError:
+            logger.error("opening handshake failed", exc_info=True)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(before)
+    assert [record.getMessage() for record in seen] == [
+        "> GET /v1/connect?token=<token> HTTP/1.1",
+        "> Authorization: <not shown>",
+        "> Cookie: <not shown>",
+        "> Host: gw.example.test",
+        "> TEXT <contents not shown> [150 bytes]",
+        "< CLOSE <contents not shown> [70 bytes]",
+        "< BINARY <contents not shown> [4 bytes]",
+        "the server said Bearer <token>, twice",
+        "opening handshake failed (OSError: cannot reach /v1/connect?token=<token>)",
+    ]
+    for record in seen:
+        assert (
+            SECRET not in f"{record.msg!r} {record.args!r} {record.exc_info!r} {record.exc_text!r}"
+        )
+        assert record.exc_info is None

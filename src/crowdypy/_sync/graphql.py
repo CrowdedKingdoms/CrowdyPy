@@ -25,6 +25,7 @@ from crowdypy._default_origin import CROWDY_DEFAULT_HTTP_ORIGIN
 from crowdypy._dropped_read import got_no_answer
 from crowdypy._no_redirect import REDIRECT_NOT_FOLLOWED, answered_with_redirect
 from crowdypy._operation import Operation
+from crowdypy._scrub import token_problem
 from crowdypy._version import __version__
 from crowdypy.datacenter_redirect import DatacenterMove, move_from_errors
 from crowdypy.errors import (
@@ -34,12 +35,14 @@ from crowdypy.errors import (
     CrowdyGraphQLError,
     CrowdyHttpError,
     CrowdyNetworkError,
+    CrowdyProtocolError,
     CrowdyTimeoutError,
     CrowdyUserCodeFaultError,
 )
 from crowdypy.lb_cookie import LbCookieStore
 from crowdypy.reach import UnreachableEndpoint
 from crowdypy.session import SessionStore
+from crowdypy.graphql import _NotSent  # one class in both clients
 
 __all__ = [
     "DEFAULT_CONNECT_TIMEOUT_S",
@@ -84,6 +87,17 @@ def _no_cookie_jar() -> CookieJar:
 def _one_line(error: BaseException) -> str:
     """An error's message on one line, at most 200 characters, for a log or a report."""
     return " ".join(str(error).split())[:200]
+
+
+
+
+#: What an error says of a request the HTTP client refused before sending. The HTTP
+#: client's own text is not shown: it names the header it refused, value included.
+_REFUSED_BY_HTTP_CLIENT = (
+    "the request was not sent: the HTTP client refused it before sending, for a header's "
+    "value it cannot carry or for the state of its connection. What the HTTP client said "
+    "is not shown, because it can hold the request's headers."
+)
 
 
 def _raise_for_errors(errors: list[Mapping[str, Any]]) -> None:
@@ -265,10 +279,24 @@ class GraphQLClient:
         and reads for one of them (``fleet_sessions.read_player``): one request, no second
         client. It is used for this request alone (its one ``WRONG_DATACENTER`` retry
         included) and kept nowhere: :meth:`bearer` still answers the client's own token,
-        and the next request carries that."""
-        if bearer is not None and (not isinstance(bearer, str) or not bearer):
-            # Described and never shown: a message is logged.
-            raise ValueError("a request's own bearer is a token: a string that is not empty")
+        and the next request carries that.
+
+        A token is a string of visible ASCII characters with no white space. Anything else
+        is refused before a request is made, with a ``ValueError`` that describes the value
+        and never shows it: a line break at the end of a token read from a file is the
+        usual cause. The client's own token is held to the same rule when a request is
+        sent: a request whose token cannot travel in a header raises
+        :class:`~crowdypy.errors.CrowdyProtocolError`, is not sent, and does not count as a
+        request the endpoint did not answer."""
+        if bearer is not None:
+            problem = token_problem(bearer)
+            if problem is not None:
+                # Described and never shown: a message is logged. An HTTP library that
+                # refuses a header names the whole value, so the check is made here.
+                raise ValueError(
+                    "a request's own bearer is a token of visible ASCII characters with no "
+                    f"white space, and was given {problem}"
+                )
         sent_to = endpoint or self._endpoint
         try:
             return self._attempt(
@@ -320,14 +348,23 @@ class GraphQLClient:
         timeout: float | None,
         bearer: str | None,
     ) -> Any:
+        not_sent: str | None = None
+        result: Any = None
         try:
             result = self._send(document, variables, operation_name, sent_to, timeout, bearer)
+        except _NotSent as refused:
+            not_sent = str(refused)
         except CrowdyError as error:
             if got_no_answer(error):
                 self._note_no_answer(sent_to, error)
             else:
                 self._note_answer(sent_to)  # a refusal is an answer: the endpoint is there
             raise
+        if not_sent is not None:
+            # Raised here, outside the handler, so the error has no cause and no context.
+            # The request never left this machine: it says nothing about the endpoint, and
+            # the count of requests it did not answer is left as it is.
+            raise CrowdyProtocolError(not_sent)
         self._note_answer(sent_to)
         return result
 
@@ -380,6 +417,15 @@ class GraphQLClient:
         # kept nowhere, so no later request can carry another request's token.
         token = bearer if bearer is not None else self._session.get_token()
         if token:
+            problem = token_problem(token)
+            if problem is not None:
+                # The client's own token (a request's own was checked in `query`). The HTTP
+                # library would refuse the header and name its whole value.
+                raise _NotSent(
+                    "the request was not sent: the client's token cannot travel in a header. "
+                    f"It is {problem}. Strip the token where it is read, then give it to the "
+                    "client again."
+                )
             headers["Authorization"] = f"Bearer {token}"
         lb_cookie = self._lb_cookie_store.header_value() if self._lb_cookie_store else None
         if lb_cookie:
@@ -387,6 +433,7 @@ class GraphQLClient:
         body: dict[str, Any] = {"query": document, "variables": dict(variables or {})}
         if operation_name:
             body["operationName"] = operation_name
+        response: Any = None
         try:
             response = self._http.post(
                 sent_to,
@@ -397,6 +444,12 @@ class GraphQLClient:
                 # names, whatever the HTTP client the caller gave does for its own requests.
                 follow_redirects=False,
             )
+        except (httpx.LocalProtocolError, UnicodeError):
+            # The HTTP client refused the request before it sent it: a header it cannot
+            # carry (the caller's client's own, or the balancer cookie), or the state of
+            # its connection. Its text names the header's whole value, so nothing of it is
+            # kept: the error is raised below, outside this handler.
+            response = None
         except httpx.ConnectTimeout as exc:
             # No connection in the time connecting may take: nothing answers there.
             raise CrowdyTimeoutError(connect * 1000) from exc
@@ -404,6 +457,8 @@ class GraphQLClient:
             raise CrowdyTimeoutError(wait * 1000) from exc
         except httpx.HTTPError as exc:
             raise CrowdyNetworkError(exc) from exc
+        if response is None:
+            raise _NotSent(_REFUSED_BY_HTTP_CLIENT)
         redirect = answered_with_redirect(response, sent_to)
         if redirect is not None:
             # Nothing of the answer is read: not its body, its cookies or where it pointed.

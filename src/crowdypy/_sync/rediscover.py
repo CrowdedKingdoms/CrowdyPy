@@ -18,6 +18,7 @@ from typing import Any, Protocol
 import httpx
 import msgspec
 
+from crowdypy._scrub import token_problem
 from crowdypy._sync.graphql import graphql_endpoint
 from crowdypy.rediscover import Endpoint  # one class in both clients
 
@@ -134,6 +135,16 @@ def create_bootstrap_rediscover(
         headers = {"Content-Type": "application/json"}
         token = get_token()
         if token:
+            problem = token_problem(token)
+            if problem is not None:
+                # The HTTP library would refuse the header and name its whole value, and
+                # that text would be logged below.
+                log.warning(
+                    "Re-discovery was not asked: the client's token cannot travel in a "
+                    "header. It is %s.",
+                    problem,
+                )
+                return None
             headers["Authorization"] = f"Bearer {token}"
         body = msgspec.json.encode({"query": BOOTSTRAP_QUERY, "variables": {"appId": str(target)}})
         try:
@@ -163,6 +174,14 @@ def create_bootstrap_rediscover(
             found = ((msgspec.json.decode(response.content) or {}).get("data") or {}).get(
                 "gameClientBootstrap"
             ) or {}
+        except (httpx.LocalProtocolError, UnicodeError):
+            # The HTTP client refused the request before sending. Its text names the header
+            # it refused, value included, so it is not logged.
+            log.warning(
+                "Re-discovery via discovery_url failed: the HTTP client refused the request "
+                "before sending."
+            )
+            return None
         except Exception as exc:  # re-discovery must never raise into a reconnect path
             log.warning("Re-discovery via discovery_url failed: %s", exc)
             return None

@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
-import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -35,6 +34,7 @@ from crowdypy._no_redirect import (
     socket_was_redirected,
     upgrade_was_redirected,
 )
+from crowdypy._scrub import SOCKET_LOGGER, holds_secret, scrub_secret, shown
 from crowdypy.domains.exec import (
     EXEC_PASS_INVALID,
     CrowdyExecError,
@@ -341,9 +341,7 @@ def _access_ended(endpoint: ExecEndpoint | None, error: BaseException) -> str | 
     received = getattr(error, "rcvd", None)
     if received is None or received.code != EXEC_CLOSE_ACCESS_ENDED:
         return None
-    reason = str(getattr(received, "reason", "") or "")
-    reason = _scrub(reason, endpoint.token if endpoint is not None else None)
-    return _TOKEN_IN_QUERY.sub(r"\1<token>", reason)
+    return _shown(endpoint, str(getattr(received, "reason", "") or ""))
 
 
 def _refused(endpoint: ExecEndpoint, error: BaseException) -> CrowdyExecError | None:
@@ -358,8 +356,7 @@ def _refused(endpoint: ExecEndpoint, error: BaseException) -> CrowdyExecError | 
     if upgrade_was_redirected(error):
         return _redirected(endpoint)
     body = getattr(response, "body", None) or b""
-    reason = _scrub(" ".join(body.decode("utf-8", errors="replace").split()), endpoint.token)
-    reason = reason[:500]
+    reason = _shown(endpoint, " ".join(body.decode("utf-8", errors="replace").split()))[:500]
     return CrowdyExecError(
         "Denied" if status == 401 else "Unavailable",
         f"the gateway refused the connection (HTTP {status}{f': {reason}' if reason else ''})",
@@ -375,33 +372,24 @@ def _redirected(endpoint: ExecEndpoint) -> CrowdyExecError:
     )
 
 
-_TOKEN_IN_QUERY = re.compile(r"([?&]token=)[^\s'\"&#]*", re.IGNORECASE)
-#: A credential shorter than this is not searched for: it would match ordinary text.
-_SCRUB_MIN_CHARS = 8
-
-
-def _scrub(text: str, secret: str | None, mark: str = "<token>") -> str:
-    """``text`` with every copy of ``secret`` taken out: as it is, and percent-encoded, with
-    hex digits of either case, in any mix of the two (a library or a gateway that quotes a
-    URL may encode all of it, some of it, or none)."""
-    if not secret or len(secret) < _SCRUB_MIN_CHARS or not text:
-        return text
-    pieces = []
-    for char in secret:
-        encoded = "".join(f"%{byte:02x}" for byte in char.encode("utf-8"))
-        pieces.append(f"(?:{re.escape(char)}|(?i:{re.escape(encoded)}))")
-    return re.sub("".join(pieces), mark, text)
+def _shown(endpoint: ExecEndpoint | None, text: str) -> str:
+    """A text a hub connection got from its gateway or its socket library, as a message, a
+    listener or a log line may be given it. THE ONE RULE FOR ALL OF THEM (a refused
+    upgrade's body, a failed connect, a close reason, and the reason ``on_access_ended``
+    listeners receive): every copy of the connect token is taken out, as it is and
+    percent-encoded to any depth, and so is whatever follows ``?token=``, however the URL
+    was quoted (cut short, encoded twice, entity-escaped)."""
+    return shown(text, endpoint.token if endpoint is not None else None)
 
 
 def _cause(endpoint: ExecEndpoint | None, error: BaseException) -> BaseException | None:
     """``error`` as the cause to chain a raised error from, or ``None`` when its own text
     holds the connect token: a chained error is printed with a traceback, and a traceback
-    is logged."""
-    text = f"{error} {error!r}"
-    token = endpoint.token if endpoint is not None else None
-    if _scrub(text, token) != text or _TOKEN_IN_QUERY.search(text):
+    is logged. A cause that is kept loses its traceback: the socket library's frames hold
+    the URL that was dialled, which ends in the connect token."""
+    if holds_secret(f"{error} {error!r}", endpoint.token if endpoint is not None else None):
         return None
-    return error
+    return error.with_traceback(None)
 
 
 def _no_socket(endpoint: ExecEndpoint) -> CrowdyExecError:
@@ -415,8 +403,7 @@ def _no_socket(endpoint: ExecEndpoint) -> CrowdyExecError:
 def _socket_text(endpoint: ExecEndpoint | None, error: BaseException) -> str:
     """What the socket said, as a message may show it: the connect token and anything from
     ``?token=`` on taken out, on one line, cut at 200 characters."""
-    text = _scrub(str(error), endpoint.token if endpoint is not None else None)
-    return " ".join(_TOKEN_IN_QUERY.sub(r"\1<token>", text).split())[:200]
+    return " ".join(_shown(endpoint, str(error)).split())[:200]
 
 
 class _Failed(NamedTuple):
@@ -441,6 +428,16 @@ def _not_connected(endpoint: ExecEndpoint, error: BaseException) -> _Failed:
     if refused is not None and upgrade_was_redirected(error):
         return _Failed(refused, None)
     return _Failed(refused or _connect_failed(endpoint, error), _cause(endpoint, error))
+
+
+def _send_failed(endpoint: ExecEndpoint | None, error: BaseException) -> _Failed:
+    """A frame that could not be sent. A closed socket's error quotes the gateway's close
+    reason, so it is kept as the cause only when its text shows no connect token."""
+    cause = _cause(endpoint, error)
+    return _Failed(
+        CrowdyExecError(_closed_status(error), "sending to the execution host failed", cause),
+        cause,
+    )
 
 
 def _connect_failed(endpoint: ExecEndpoint, error: BaseException) -> CrowdyExecError:
@@ -475,7 +472,8 @@ def _vouch_reply(status: int, payload: bytes, pass_: str) -> ExecVouchReply:
     if name == "Ok":
         return ExecVouchReply(name, "")
     # The gateway's text never holds the pass; were it to, the reply would not show it.
-    return ExecVouchReply(name, _scrub(payload.decode("utf-8", errors="replace"), pass_, "<pass>"))
+    text = payload.decode("utf-8", errors="replace")
+    return ExecVouchReply(name, scrub_secret(text, pass_, "<pass>"))
 
 
 def _numbered(
@@ -655,49 +653,61 @@ class AsyncExecConnection:
             raise
 
     async def _dial_once(self) -> None:
-        from websockets.asyncio.client import connect
-        from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
-
         try:
             endpoint = await self._dial()
         except Exception as exc:
             self._connect_failure = api_failure_of(exc)
             raise
         self._connect_failure = ApiFailure()
-        url = _url(endpoint)
-        ws: Any = None
-        failed: _Failed | None = None
-        try:
-            # No redirect is followed: what is sent on the socket once it opens (a player's
-            # pass among it) goes only to the gateway that was dialled.
-            ws = await no_redirect_connect(connect)(
-                url, open_timeout=self._open_timeout, max_size=None
-            )
-        except ConnectionClosed as exc:
-            failed = _closed_on_connect(endpoint, exc)
-        except InvalidURI:
-            failed = _Failed(_no_socket(endpoint), None)
-        except (InvalidHandshake, OSError, TimeoutError) as exc:
-            failed = _not_connected(endpoint, exc)
+        ws, failed = await self._open_socket(endpoint)
         if failed is not None:
-            # Raised here, outside the handlers: the socket library's own error is then the
-            # new error's cause only when its text is clean, and never its context.
+            # Raised here, outside every handler and outside the frame that held the URL:
+            # the socket library's own error is then the new error's cause only when its
+            # text is clean, and never its context.
             raise failed.error from failed.cause
-        if socket_was_redirected(ws, url):
-            with contextlib.suppress(Exception):
-                await ws.close()
-            raise _redirected(endpoint)
         self._ws = ws
         self._endpoint = endpoint
         self._backoff = 0.25
-        self._spawn(self._read(ws))
+        self._spawn(self._read(ws, endpoint))
+
+    async def _open_socket(self, endpoint: ExecEndpoint) -> tuple[Any, _Failed | None]:
+        """Open the socket to ``endpoint``'s gateway: the socket, or why there is none.
+        Nothing is raised from here. The URL ends in the connect token, so it is a local of
+        this frame alone and is gone from it before the caller raises anything."""
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
+
+        url = _url(endpoint)
+        try:
+            # No redirect is followed: what is sent on the socket once it opens (a player's
+            # pass among it) goes only to the gateway that was dialled. The library logs the
+            # request line, which ends in the connect token, at DEBUG: it is given the SDK's
+            # logger, whose filter takes the query out.
+            ws = await no_redirect_connect(connect)(
+                url, open_timeout=self._open_timeout, max_size=None, logger=SOCKET_LOGGER
+            )
+            if socket_was_redirected(ws, url):
+                with contextlib.suppress(Exception):
+                    await ws.close()
+                return None, _Failed(_redirected(endpoint), None)
+            return ws, None
+        except ConnectionClosed as exc:
+            return None, _closed_on_connect(endpoint, exc)
+        except InvalidURI:
+            return None, _Failed(_no_socket(endpoint), None)
+        except (InvalidHandshake, OSError, TimeoutError) as exc:
+            return None, _not_connected(endpoint, exc)
+        finally:
+            del url
 
     def _spawn(self, coroutine: Awaitable[Any]) -> None:
         task = asyncio.ensure_future(coroutine)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _read(self, ws: AsyncSocket) -> None:
+    async def _read(self, ws: AsyncSocket, endpoint: ExecEndpoint) -> None:
+        # `endpoint` is the one this socket was opened with: after a redial the connection
+        # holds another, and a late close of the old socket quotes the old connect token.
         from websockets.exceptions import ConnectionClosed
 
         status: ExecStatus = "Unavailable"
@@ -708,8 +718,8 @@ class AsyncExecConnection:
                 if isinstance(message, bytes):
                     self._on_message(ws, message)
         except ConnectionClosed as exc:
-            status, why = _closed_status(exc), _closed_why(self._endpoint, exc)
-            ended = _access_ended(self._endpoint, exc)
+            status, why = _closed_status(exc), _closed_why(endpoint, exc)
+            ended = _access_ended(endpoint, exc)
         finally:
             self._on_closed(ws, status, why, ended)
 
@@ -790,23 +800,24 @@ class AsyncExecConnection:
         if self._closed:
             raise CrowdyExecError("Unavailable", "the connection is closed")
         await self.connect()
-        ws = self._ws
+        ws, endpoint = self._ws, self._endpoint
         if ws is None:
             raise CrowdyExecError("Unavailable", "not connected")
         rid = self._shared.rid()
         frame = _numbered(frame, rid)
         future: asyncio.Future[tuple[int, bytes, Any]] = asyncio.get_running_loop().create_future()
         self._pending[rid] = (ws, future)
+        failed: _Failed | None = None
         try:
             await ws.send(encode_exec_frame(frame))
         except Exception as exc:
             self._pending.pop(rid, None)
-            # A closed socket's error quotes the gateway's close reason: it is the cause
-            # only when its text shows no connect token.
-            cause = _cause(self._endpoint, exc)
-            raise CrowdyExecError(
-                _closed_status(exc), "sending to the execution host failed", cause
-            ) from cause
+            failed = _send_failed(endpoint, exc)
+        if failed is not None:
+            # Raised here, outside the handler: a closed socket's error quotes the gateway's
+            # close reason, so it is the cause only when its text shows no connect token,
+            # and it is never the context.
+            raise failed.error from failed.cause
         wait = timeout if timeout is not None else self._call_timeout
         try:
             return await asyncio.wait_for(future, wait)
@@ -1117,46 +1128,52 @@ class ExecConnection:
         with self._lock:
             if self._ws is not None:
                 return
-            from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
-            from websockets.sync.client import connect
-
             try:
                 endpoint = self._dial()
             except Exception as exc:
                 self._connect_failure = api_failure_of(exc)
                 raise
             self._connect_failure = ApiFailure()
-            url = _url(endpoint)
-            ws: Any = None
-            failed: _Failed | None = None
-            try:
-                # No redirect is followed: see AsyncExecConnection._dial_once.
-                ws = no_redirect_connect(connect)(
-                    url, open_timeout=self._open_timeout, max_size=None
-                )
-                # The connection outlives any with-block; entering it says so (websockets 17.1+).
-                ws.__enter__()
-            except ConnectionClosed as exc:
-                failed = _closed_on_connect(endpoint, exc)
-            except InvalidURI:
-                failed = _Failed(_no_socket(endpoint), None)
-            except (InvalidHandshake, OSError, TimeoutError) as exc:
-                failed = _not_connected(endpoint, exc)
+            ws, failed = self._open_socket(endpoint)
             if failed is not None:
-                # Outside the handlers: see AsyncExecConnection._dial_once.
+                # Outside every handler: see AsyncExecConnection._dial_once.
                 raise failed.error from failed.cause
-            if socket_was_redirected(ws, url):
-                with contextlib.suppress(Exception):
-                    ws.close()
-                raise _redirected(endpoint)
             self._ws = ws
             self._endpoint = endpoint
             self._backoff = 0.25
             threading.Thread(
-                target=self._read, args=(ws,), name="crowdypy-exec-reader", daemon=True
+                target=self._read, args=(ws, endpoint), name="crowdypy-exec-reader", daemon=True
             ).start()
 
-    def _read(self, ws: SyncSocket) -> None:
+    def _open_socket(self, endpoint: ExecEndpoint) -> tuple[Any, _Failed | None]:
+        """As :meth:`AsyncExecConnection._open_socket`: the socket, or why there is none,
+        with the URL a local of this frame alone."""
+        from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
+        from websockets.sync.client import connect
+
+        url = _url(endpoint)
+        try:
+            ws = no_redirect_connect(connect)(
+                url, open_timeout=self._open_timeout, max_size=None, logger=SOCKET_LOGGER
+            )
+            # The connection outlives any with-block; entering it says so (websockets 17.1+).
+            ws.__enter__()
+            if socket_was_redirected(ws, url):
+                with contextlib.suppress(Exception):
+                    ws.close()
+                return None, _Failed(_redirected(endpoint), None)
+            return ws, None
+        except ConnectionClosed as exc:
+            return None, _closed_on_connect(endpoint, exc)
+        except InvalidURI:
+            return None, _Failed(_no_socket(endpoint), None)
+        except (InvalidHandshake, OSError, TimeoutError) as exc:
+            return None, _not_connected(endpoint, exc)
+        finally:
+            del url
+
+    def _read(self, ws: SyncSocket, endpoint: ExecEndpoint) -> None:
+        # `endpoint` is the one this socket was opened with: see AsyncExecConnection._read.
         from websockets.exceptions import ConnectionClosed
 
         status: ExecStatus = "Unavailable"
@@ -1167,8 +1184,8 @@ class ExecConnection:
                 if isinstance(message, bytes):
                     self._on_message(message)
         except ConnectionClosed as exc:
-            status, why = _closed_status(exc), _closed_why(self._endpoint, exc)
-            ended = _access_ended(self._endpoint, exc)
+            status, why = _closed_status(exc), _closed_why(endpoint, exc)
+            ended = _access_ended(endpoint, exc)
         finally:
             self._on_closed(ws, status, why, ended)
 
@@ -1254,22 +1271,23 @@ class ExecConnection:
             raise CrowdyExecError("Unavailable", "the connection is closed")
         self.connect()
         with self._lock:
-            ws = self._ws
+            ws, endpoint = self._ws, self._endpoint
             if ws is None:
                 raise CrowdyExecError("Unavailable", "not connected")
             rid = self._shared.rid()
             slot = _Slot(ws)
             self._pending[rid] = slot
         frame = _numbered(frame, rid)
+        failed: _Failed | None = None
         try:
             ws.send(encode_exec_frame(frame))
         except Exception as exc:
             with self._lock:
                 self._pending.pop(rid, None)
-            cause = _cause(self._endpoint, exc)  # as AsyncExecConnection._request
-            raise CrowdyExecError(
-                _closed_status(exc), "sending to the execution host failed", cause
-            ) from cause
+            failed = _send_failed(endpoint, exc)
+        if failed is not None:
+            # Outside the handler: see AsyncExecConnection._request.
+            raise failed.error from failed.cause
         wait = timeout if timeout is not None else self._call_timeout
         if not slot.done.wait(wait):
             with self._lock:
