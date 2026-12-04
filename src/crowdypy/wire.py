@@ -11,7 +11,9 @@ Buffers may be any object exporting the buffer protocol (``bytes``, ``bytearray`
 
 The fleet session's messages (49 to 53, realtime servers v0.50.3) are here too:
 :func:`fleet_carry_proof`, :func:`encode_fleet_carry`, :func:`encode_fleet_release`,
-:func:`verify_fleet_frame` and the three ``parse_fleet_*`` functions. A fleet token signs for
+:func:`verify_fleet_frame` and the ``parse_fleet_*`` functions. Realtime servers v0.52.0 add
+a refusal that names its player (:func:`parse_fleet_refusal`, 3 or 11 bytes) and
+FLEET_PLAYER_CHANGED (61, :func:`parse_fleet_player_changed`). A fleet token signs for
 every player its session carries: it stays on a server the organization runs, beside the
 organization's org token, and never goes to a player's device. ``crowdypy.fleet`` is the
 session that sends and receives these.
@@ -38,6 +40,9 @@ __all__ = [
     "FLEET_CARRY_RESULT_BYTES",
     "FLEET_MAX_DATAGRAM_BYTES",
     "FLEET_MAX_DELIVERY_PLAYERS",
+    "FLEET_NAMED_REFUSAL_BYTES",
+    "FLEET_PLAYER_CHANGED_BYTES",
+    "FLEET_REFUSAL_BYTES",
     "FLEET_RELEASED_BYTES",
     "FLEET_TOKEN_CHARS",
     "HMAC_TAG_SIZE",
@@ -59,6 +64,9 @@ __all__ = [
     "FleetCarryResultFrame",
     "FleetCarryStatus",
     "FleetDeliveryFrame",
+    "FleetPlayerChange",
+    "FleetPlayerChangedFrame",
+    "FleetRefusalFrame",
     "FleetReleaseReason",
     "FleetReleasedFrame",
     "GenericError",
@@ -83,6 +91,8 @@ __all__ = [
     "parse_datagram",
     "parse_fleet_carry_result",
     "parse_fleet_delivery",
+    "parse_fleet_player_changed",
+    "parse_fleet_refusal",
     "parse_fleet_released",
     "parse_generic_error",
     "parse_long_spatial",
@@ -130,6 +140,14 @@ FLEET_CARRY_PAYLOAD_BYTES: int = _wire.FLEET_CARRY_PAYLOAD_SIZE
 FLEET_CARRY_RESULT_BYTES: int = _wire.FLEET_CARRY_RESULT_SIZE
 #: FLEET_RELEASED without its HMAC: ``[1B 52][8B player gameTokenId][1B reason]``.
 FLEET_RELEASED_BYTES: int = _wire.FLEET_RELEASED_SIZE
+#: FLEET_PLAYER_CHANGED without its HMAC: ``[1B 61][8B player gameTokenId][1B what]``.
+FLEET_PLAYER_CHANGED_BYTES: int = _wire.FLEET_PLAYER_CHANGED_SIZE
+#: A refusal as every session is sent it: ``[1B 3][1B sequence][1B errorCode]``.
+FLEET_REFUSAL_BYTES: int = _wire.GENERIC_ERROR_SIZE
+#: A refusal that names its player: ``[1B 3][1B sequence][1B errorCode][8B player
+#: gameTokenId]``. Sent to a fleet session whose capabilities carry
+#: :attr:`ClientCapability.FLEET_NAMED_REFUSAL` (realtime servers v0.52.0).
+FLEET_NAMED_REFUSAL_BYTES: int = _wire.NAMED_GENERIC_ERROR_SIZE
 
 
 class MessageType(IntEnum):
@@ -171,6 +189,10 @@ class MessageType(IntEnum):
     #: Server to client, a fleet session only: one notification and the only carried players
     #: who may receive it.
     FLEET_DELIVERY = 53
+    #: Server to client, a fleet session only (realtime servers v0.52.0): something about a
+    #: carried player changed. Sent to a session whose capabilities carry
+    #: :attr:`ClientCapability.FLEET_PLAYER_NOTICES`.
+    FLEET_PLAYER_CHANGED = _wire.MESSAGE_TYPE_FLEET_PLAYER_CHANGED
     MESSAGE_BUNDLE_SIGNED = 30
     CHANNEL_MESSAGE_RANGED_REQUEST = 32
     CHANNEL_AUDIO_REQUEST = 35
@@ -225,6 +247,30 @@ class ClientCapability(IntFlag):
     #: A fleet session only: send it the state its own carried players sent, when another of
     #: its carried players is in range. Off by default: a game server simulates its own players.
     FLEET_OWN_STATE = _wire.CLIENT_CAPABILITY_FLEET_OWN_STATE
+    #: A fleet session only (realtime servers v0.52.0): every refusal sent to the session is
+    #: the 11-byte form, which names the carried player the refused message was sent for (0
+    #: for a message of the session's own). A server before v0.52.0 ignores the bit and
+    #: sends three bytes, and a player's own session that sets it is served as if it had not.
+    FLEET_NAMED_REFUSAL = _wire.CLIENT_CAPABILITY_FLEET_NAMED_REFUSAL
+    #: A fleet session only (realtime servers v0.52.0): the session is sent
+    #: FLEET_PLAYER_CHANGED (61) when something about a player it carries changed. A server
+    #: before v0.52.0 ignores the bit and sends no notice.
+    FLEET_PLAYER_NOTICES = _wire.CLIENT_CAPABILITY_FLEET_PLAYER_NOTICES
+
+
+class FleetPlayerChange(IntFlag):
+    """The bits of FLEET_PLAYER_CHANGED's ``what`` byte: what about the carried player
+    changed. Several may be set. Bits 4 to 7 are reserved: a reader ignores the bits it does
+    not know, and a value made from a byte keeps them."""
+
+    #: The player's teams and channels: memberships and roles.
+    GROUPS = _wire.FLEET_PLAYER_CHANGE_GROUPS
+    #: The player's contacts and blocks.
+    CONTACTS = _wire.FLEET_PLAYER_CHANGE_CONTACTS
+    #: The player's communication settings.
+    COMM = _wire.FLEET_PLAYER_CHANGE_COMM
+    #: The player's app state.
+    APP_STATE = _wire.FLEET_PLAYER_CHANGE_APP_STATE
 
 
 class SpeakerListMode(IntEnum):
@@ -350,6 +396,32 @@ class FleetReleasedFrame(NamedTuple):
     player_game_token_id: int
     #: :class:`FleetReleaseReason`; a value it does not list still means the carry ended.
     reason: int
+
+
+class FleetPlayerChangedFrame(NamedTuple):
+    """A FLEET_PLAYER_CHANGED (61): something about a carried player changed (realtime
+    servers v0.52.0). It says what kind of thing changed and nothing of who changed it or
+    the new value: read what the bits name again from the Application API, with the
+    player's token."""
+
+    player_game_token_id: int
+    #: :class:`FleetPlayerChange` bits, never 0. Bits this build does not know are kept.
+    what: int
+
+
+class FleetRefusalFrame(NamedTuple):
+    """A refusal of one send (GENERIC_ERROR, 3), in either of its forms."""
+
+    #: The refused message's sequence number.
+    sequence: int
+    #: The error code byte (:class:`ErrorCode`).
+    code: int
+    #: True for the 11-byte form, which names what the refused message was sent for.
+    named: bool
+    #: The named form only: the game token id in the tail of the refused message, a carried
+    #: player's. ``None`` when the message was sent under the session's own id, and for the
+    #: three-byte form, which says nothing of it: read ``named`` first.
+    player_game_token_id: int | None = None
 
 
 class FleetDeliveryFrame(NamedTuple):
@@ -573,7 +645,7 @@ def encode_fleet_release(
 
 
 def verify_fleet_frame(fleet_token: Any, message: Any) -> bytes:
-    """Verify a fleet session's server frame (51, 52 or 53) in the form that carries its own
+    """Verify a fleet session's server frame (51, 52, 53 or 61) in the form that carries its own
     HMAC: alone in its datagram, or a member of a MESSAGE_BUNDLE (2). Its last 32 bytes are
     ``HMAC-SHA256(key = the fleet token, every byte before them || the fleet token)``.
     Returns the frame without its HMAC, for the ``parse_fleet_*`` functions.
@@ -594,6 +666,30 @@ def parse_fleet_carry_result(frame: Any) -> FleetCarryResultFrame:
 def parse_fleet_released(frame: Any) -> FleetReleasedFrame:
     """A FLEET_RELEASED (52) without its HMAC: 10 bytes exactly. Does not verify."""
     return FleetReleasedFrame(*_call(_wire.parse_fleet_released, frame))
+
+
+def parse_fleet_player_changed(frame: Any) -> FleetPlayerChangedFrame:
+    """A FLEET_PLAYER_CHANGED (61) without its HMAC: ``[1B 61][8B player gameTokenId][1B
+    what]``, 10 bytes exactly (realtime servers v0.52.0). Raises for a frame that is not one,
+    for any other length, and for a ``what`` of 0, which the realtime servers never send.
+    Does not verify."""
+    return FleetPlayerChangedFrame(*_call(_wire.parse_fleet_player_changed, frame))
+
+
+def parse_fleet_refusal(frame: Any) -> FleetRefusalFrame:
+    """A refusal (GENERIC_ERROR, 3) a fleet session was sent. The length says which form it
+    is, so a reader never guesses: 3 bytes, ``[1B 3][1B sequence][1B errorCode]``, from a
+    server before v0.52.0, to a session that did not set
+    :attr:`ClientCapability.FLEET_NAMED_REFUSAL`, and from any server until the session's
+    capabilities have arrived; 11 bytes, the same followed by ``[8B player gameTokenId]``,
+    otherwise. Raises for any other length.
+
+    **This does not verify, and a refusal has no HMAC of its own:** it is as good as the
+    bundle it came in. Read the id only of a refusal that verified
+    (:func:`verify_signed_bundle`). In one that did not, it is whatever its sender wrote,
+    and anyone who can reach the socket can send one."""
+    sequence, code, named, player = _call(_wire.parse_fleet_refusal, frame)
+    return FleetRefusalFrame(sequence, code, bool(named), (player or None) if named else None)
 
 
 def parse_fleet_delivery(frame: Any) -> FleetDeliveryFrame:
