@@ -1210,7 +1210,10 @@ class ExecAPI(Domain):
 
         A deploy changes what new instances run and leaves the running ones of the types it
         keeps on their version (it stops those of a type it drops itself); this moves them
-        without switching the type off. Requires ``manage_compute``.
+        without switching the type off. It also ends the wait of the type's instances that
+        are held back (:class:`ExecInstance`): each is started at its next call, from the
+        same saved state, so restart a type whose start failed only once what made it fail
+        has changed. Requires ``manage_compute``.
         """
         payload = await self._request(
             ops.EXEC_RESTART_TYPE, {"appId": bigint(app_id), "nodeType": node_type}

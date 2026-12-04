@@ -173,6 +173,7 @@ FleetSession = "AsyncFleetSession"
 "FleetSession.settled" = { kind = "native-equivalent", reason = "CrowdyCPP verifies every datagram in its network thread before it queues it, and poll() returns once the handlers of everything queued have run; there is no pending verification to wait for" }
 "FleetSession.status" = { kind = "native-equivalent", reason = "session.state, CrowdyCPP's ConnState as a player's connection reports it (the `status` handler receives it); a release by the realtime server is the session_released handler and move_ordered" }
 "FleetSession.tick" = { kind = "native-equivalent", reason = "CrowdyCPP's network thread does the session's timed work (capabilities, carry sends and retries); with manual_pump=True call pump(), and poll() reports the carries nothing answered" }
+"ExecConnection.toJSON" = { kind = "native-equivalent", reason = "connection.describe() and repr(connection): the host, whether it is a server's, whether it is open and how many topics it subscribes to, never the endpoint, the socket or the connect token" }
 "FleetSession.toJSON" = { kind = "native-equivalent", reason = "repr(session): the app, the game token id, the state, the server and the carried count, never a token" }
 
 # --- browser-exclusion
