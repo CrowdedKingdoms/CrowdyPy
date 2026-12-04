@@ -16,6 +16,12 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from crowdypy._no_redirect import (
+    REDIRECT_NOT_FOLLOWED,
+    no_redirect_connect,
+    socket_was_redirected,
+    upgrade_was_redirected,
+)
 from crowdypy.errors import CrowdyGraphQLError, CrowdyRealtimeError
 
 if TYPE_CHECKING:
@@ -82,14 +88,26 @@ class GraphQLSubscriptions:
             if cookie:
                 headers["Cookie"] = cookie
             try:
-                ws = await connect(
-                    self.url, subprotocols=[_PROTOCOL], additional_headers=headers,  # type: ignore[list-item]
+                # No redirect is followed: the Bearer token goes out in the first message on
+                # the socket, and it goes only to the address the client was given.
+                ws = await no_redirect_connect(connect)(
+                    self.url, subprotocols=[_PROTOCOL], additional_headers=headers,
                     open_timeout=self._open_timeout, max_size=None,
                 )  # fmt: skip
             except (InvalidHandshake, OSError, TimeoutError) as exc:
+                if upgrade_was_redirected(exc):
+                    raise CrowdyRealtimeError(
+                        f"could not open {self.url}: {REDIRECT_NOT_FOLLOWED}",
+                        code="CONNECT_FAILED",
+                    ) from None
                 raise CrowdyRealtimeError(
                     f"could not open {self.url}: {exc}", code="CONNECT_FAILED", retryable=True
                 ) from exc
+            if socket_was_redirected(ws, self.url):
+                await ws.close()
+                raise CrowdyRealtimeError(
+                    f"could not open {self.url}: {REDIRECT_NOT_FOLLOWED}", code="CONNECT_FAILED"
+                )
             params: dict[str, str] = {}
             token = self._get_token()
             if token:
