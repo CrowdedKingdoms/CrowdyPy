@@ -5,7 +5,7 @@ are in `pyproject.toml` (`[project].version`, `[tool.crowdypy.crowdyjs]`,
 `[tool.crowdypy.crowdycpp]`); `tests/unit/test_release_versions.py` refuses this page when
 its version disagrees.
 
-- CrowdyPy `0.43.0`
+- CrowdyPy `0.44.0`
 - API surface: CrowdyJS (the pinned version and commit in `pyproject.toml`); the generated
   `docs/parity-matrix.md` lists every covered method, every native equivalent and every
   browser exclusion with its reason. The gate is strict: there are no portable gaps, and a
@@ -34,6 +34,26 @@ requirement names one exactly, the same way a caret never matches an npm prerele
 
 ## Server compatibility
 
+- 0.44.0 follows realtime servers v0.52.0 (on dev since December 3, 2026), Application API v2.97.0, and ck-exec
+  0.28.0 (both on dev since December 2, 2026). Test and production run realtime servers v0.51.0, Application API v2.96.1, and ck-exec
+  0.27.0. It ran live on dev on December 4, 2026 (`docs/e2e-coverage.md`).
+  - **Realtime servers v0.52.0:** a fleet session's refusals that name their player (`send_refused` with
+    `named`, the player on `generic_error`'s notification, `not_present` on a busy session) and the
+    `player_changed` notices. The session asks for both by default, and an earlier realtime server ignores the
+    request: refusals stay 3 bytes, `send_refused` reports as in 0.43.0, and no notice is sent.
+    `named_refusals=False` and `player_notices=False` send what 0.43.0 sent.
+  - **Application API v2.97.0, from this release:** `voxels.count` (it selects `newestCreatedAt`),
+    `usage.app_graphql_operations` (it selects `calls` and takes `to`), `exec.instances` (the filter and the new
+    fields), and `exec.status` (it selects `heldBack`). An earlier Application API refuses them with HTTP 400 and
+    a GraphQL validation error. `fleet_sessions.player_changes` and `usage.org_token_operations` are new with
+    v2.97.0. `tests/unit/domains/test_application_api_v2_97.py` holds the list: it validates every document the
+    SDK sends against a schema without what v2.97.0 added.
+  - **Works on an earlier Application API:** `voxels.list_by_distance` asks for `completeThrough`, and on
+    exactly the refusal that says the API has no such field it asks again without it, once, and remembers. The
+    answer's `completeThrough` is then `None`. `fleet_sessions.read_player` needs nothing newer than the
+    single reads, and `exec.activate_version` and `exec.set_enabled` do not ask for `heldBack`.
+  - **ck-exec 0.28.0 on the hub servers:** the fields of a held-back hub on `exec.instances` and `exec.status`
+    (`None` before it), and `CrowdyExecError.start_failed` (never true before it).
 - 0.43.0 selects `playerPass` on every call that answers an app token (`portal.mint_app_token`, `exchange_code`,
   `refresh`, `exchange_managed_player_assertion`, and `sign_in_with_minecraft`), so those need Application API
   v2.96.0; through 0.42.1 they needed v2.90.0. `portal.player_pass`, `exec.call_as_policy`, and

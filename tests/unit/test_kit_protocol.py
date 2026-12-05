@@ -993,6 +993,43 @@ async def test_resends_only_what_is_safe(scripted: Any) -> None:
     await rt.close()
 
 
+async def test_a_hub_whose_start_failed_is_never_called_again(scripted: Any) -> None:
+    # ck-exec 0.28.0: `Unavailable` whose message starts `START_FAILED: ` is a hub the
+    # platform is holding back. Sending the call again within the hold starts nothing, so
+    # neither the kit (with an action id, which makes any other `Unavailable` safe to send
+    # again) nor the connection sends it twice. The caller is told at once.
+    seen: dict[str, int] = {}
+
+    def answer(name: str, args: Any) -> tuple[int, bytes]:
+        seen[name] = seen.get(name, 0) + 1
+        if name == "held":
+            return 8, b"START_FAILED: load returned an error: no such map"
+        if name == "placing" and seen[name] <= 2:
+            return 8, b"the hub is being placed"
+        return 0, msgspec.msgpack.encode(7)
+
+    gw, rt = await scripted(answer)
+    for action in (True, "an-id", None):
+        before = seen.get("held", 0)
+        with pytest.raises(CrowdyExecError) as caught:
+            await rt.call("names", "", "held", {"x": 1}, action=action)
+        assert caught.value.start_failed is True
+        assert caught.value.status == "Unavailable"
+        assert caught.value.retryable is True  # a later call can succeed once the hub starts
+        assert seen["held"] == before + 1, "sent once"
+    # Any other `Unavailable` is still sent again with an action id.
+    assert await rt.call("arena", "m1", "placing", {"x": 1}, action=True) == 7
+    assert seen["placing"] == 3
+    # The connection itself: a REPLY is returned as it is, whatever its status.
+    conn = await rt.connection()
+    with pytest.raises(CrowdyExecError) as raw:
+        await conn.call("names", "", "held")
+    assert raw.value.start_failed
+    assert seen["held"] == 4
+    assert len([1 for name, _ in gw.calls if name == "held"]) == 4
+    await rt.close()
+
+
 async def test_pacing_and_the_subscription_cap(scripted: Any) -> None:
     _gw, rt = await scripted(lambda name, args: (0, msgspec.msgpack.encode(True)))
     paced = KitRuntime(

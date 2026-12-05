@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CrowdyCPP VERSION 0.97.1 LANGUAGES C CXX)
+project(CrowdyCPP VERSION 0.98.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -460,6 +460,14 @@ install(EXPORT CrowdyCPPTargets
 set(CROWDY_CONFIG_NEEDS_CURL OFF)
 if(CROWDY_WITH_CURL OR CROWDY_HAS_CURL_WEBSOCKETS)
   set(CROWDY_CONFIG_NEEDS_CURL ON)
+endif()
+# The package config refuses a consumer's libcurl that cannot carry the WebSocket transport
+# this build has (cmake/CrowdyCurlWebSocketCheck.cmake).
+set(CROWDY_CONFIG_HAS_CURL_WEBSOCKETS ${CROWDY_HAS_CURL_WEBSOCKETS})
+set(CROWDY_CONFIG_CURL_VERSION "${CURL_VERSION_STRING}")
+if(CROWDY_HAS_CURL_WEBSOCKETS)
+  install(FILES cmake/CrowdyCurlWebSocketCheck.cmake
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CrowdyCPP)
 endif()
 set(CROWDY_CONFIG_NEEDS_OPENSSL ${CROWDY_WITH_OPENSSL})
 set(CROWDY_CONFIG_NEEDS_OPUS ${CROWDY_WITH_OPUS})

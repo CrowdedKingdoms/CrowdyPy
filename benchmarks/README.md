@@ -197,3 +197,43 @@ its last counters are read with nothing arriving.
 
 Section 6's ratio to a player's connection is unchanged: 1.09x for a batch row (811.6 against
 a mean of 743.8).
+
+## Re-check, 0.44.0
+
+0.44.0 re-vendored CrowdyCPP 0.98.0 (realtime servers v0.52.0: a fleet session's named
+refusals and player notices) and added three kinds of row data and six counters to the fleet
+binding. Both builds below ran on the CKS builder on December 4, 2026, under CPython 3.12.3
+and the system's shared OpenSSL 3.0.13, each from its own build, interleaved. The machine
+was shared that day (a load of 2.5 to 3.7 from other work), so each row is the runs of the
+quietest pass, three or six as shown, and compares the two builds with each other only.
+
+| | 0.43.0 (CrowdyCPP 0.97.1) | 0.44.0 (CrowdyCPP 0.98.0) |
+|---|---|---|
+| 1a. `send_actor_updates`, one batch of 200 | 747.4, 753.4, 754.7 ns/entity | 768.8, 742.5, 739.2 ns/entity |
+| 1a. `native.send_spatial` x200 | 940.8, 942.9, 937.8 ns/entity | 947.9, 932.6, 930.0 ns/entity |
+| 1a. `send_actor_update` x200 | 1071.3, 1083.3, 1061.9 ns/entity | 1102.8, 1062.2, 1066.5 ns/entity |
+| 2. notifications delivered to Python, six runs | 1.722, 1.696, 1.679, 1.707, 1.692, 1.688 million/s | 1.575, 1.597, 1.531, 1.558, 1.572, 1.590 million/s |
+| 2. mean batch | 27 to 32 events | 23 to 24 events |
+| 4. echo round trip, p50 (one run) | 78.0 µs | 75.8 µs |
+| 6. `fleet.send_actor_updates`, one batch of 200 players, six runs | 840.2, 837.3, 819.7, 821.1, 811.0, 833.9 ns/entity | 907.8, 913.3, 938.6, 898.8, 905.6, 945.1 ns/entity |
+
+**A player's connection sends as before.** Section 1a is unchanged in all three forms.
+
+**A fleet session's send costs 91 ns more for each carried player (11%):** a mean of 918.2
+against 827.2 ns in a batch of 200. From 0.98.0 the session keeps a record of each send for
+3 seconds (the sequence number, the player and the message's type, and for a heartbeat its
+actor and place), so that a refusal that names its player can be matched to the send. That
+is what `send_refused`'s `message_type` and the not-present report by name are read from.
+Section 6's ratio to a player's connection is now 1.22x for a batch row (918.2 against a
+mean of 750.2), where it was 1.09x to 1.10x.
+
+**Receiving on a player's connection measured 7% lower in section 2:** a mean of 1.571
+against 1.697 million notifications a second, with no ring drop and no HMAC failure in
+either build, and a smaller mean batch (23 against 30). The difference is in the vendored
+core and not in this binding: the 0.43.0 tree built with CrowdyCPP 0.98.0's sources in
+place of 0.97.1's measured 1.588, 1.556, 1.542 and 1.551 million, interleaved with 0.44.0's
+1.580, 1.563, 1.565 and 1.548. CrowdyCPP 0.98.0 adds no step to a notification's path on a
+player's connection that was found: one more comparison that a player's connection skips,
+and a longer error case in `poll()`. Its cause inside CrowdyCPP is not identified here, as
+with the loss the 0.40.0 re-check recorded, which CrowdyCPP 0.95.0 recovered. It is
+reported to CrowdyCPP's owner.

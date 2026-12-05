@@ -3,7 +3,7 @@
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
 // schema.gql sha256: dff279bb041e435d1888f107f02e5ce5e6d99e722d0393a99a072981433edf81
-// operations sha256: d2aeea50b9dd7d9cd6e375ff5f8dc37423c325d6fd3779ab5a9b9bf299e77c15
+// operations sha256: 63a8e8eb54aab075696ba19e408b1ae4ba62834cc6039546c26b31b3d9da0ffe
 
 #pragma once
 
@@ -6267,6 +6267,183 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
 
 namespace fleetSessions {
 
+/// fleetSessions/FleetPlayerRead.graphql
+inline constexpr std::string_view kFleetPlayerReadDocument = R"gql(query FleetPlayerRead(
+  $appId: BigInt!
+  $groups: Boolean!
+  $contacts: Boolean!
+  $comm: Boolean!
+  $appState: Boolean!
+) {
+  myTeams(appId: $appId) @include(if: $groups) {
+    group {
+      groupId
+      appId
+      groupType
+      name
+      description
+      ownerUserId
+      membershipPolicy
+      status
+      defaultRoleId
+      createdAt
+    }
+    roles {
+      groupRoleId
+      roleName
+      rank
+      isSystem
+      permissions
+    }
+    permissions
+    joinedAt
+  }
+  myChannels(appId: $appId) @include(if: $groups) {
+    group {
+      groupId
+      appId
+      groupType
+      name
+      description
+      ownerUserId
+      membershipPolicy
+      status
+      defaultRoleId
+      createdAt
+    }
+    roles {
+      groupRoleId
+      roleName
+      rank
+      isSystem
+      permissions
+    }
+    permissions
+    joinedAt
+  }
+  myContacts(appId: $appId) @include(if: $contacts) {
+    userId
+    state
+    createdAt
+    acceptedAt
+  }
+  myBlocks(appId: $appId) @include(if: $contacts) {
+    userId
+    createdAt
+  }
+  myCommSettings(appId: $appId) @include(if: $comm) {
+    appId
+    isMinor
+    voiceSend
+    voiceReceive
+    videoSend
+    videoReceive
+    choices {
+      voiceSend
+      voiceReceive
+      videoSend
+      videoReceive
+    }
+    voiceAllowed
+    videoAllowed
+    voiceConsent
+    videoConsent
+    updatedAt
+  }
+  userAppState(appId: $appId) @include(if: $appState) {
+    userId
+    appId
+    state
+    createdAt
+    updatedAt
+  }
+})gql";
+inline constexpr std::string_view kFleetPlayerReadIsolatedDocument = R"gql(query FleetPlayerRead($appId: BigInt!, $groups: Boolean!, $contacts: Boolean!, $comm: Boolean!, $appState: Boolean!) {
+  myTeams(appId: $appId) @include(if: $groups) {
+    group {
+      groupId
+      appId
+      groupType
+      name
+      description
+      ownerUserId
+      membershipPolicy
+      status
+      defaultRoleId
+      createdAt
+    }
+    roles {
+      groupRoleId
+      roleName
+      rank
+      isSystem
+      permissions
+    }
+    permissions
+    joinedAt
+  }
+  myChannels(appId: $appId) @include(if: $groups) {
+    group {
+      groupId
+      appId
+      groupType
+      name
+      description
+      ownerUserId
+      membershipPolicy
+      status
+      defaultRoleId
+      createdAt
+    }
+    roles {
+      groupRoleId
+      roleName
+      rank
+      isSystem
+      permissions
+    }
+    permissions
+    joinedAt
+  }
+  myContacts(appId: $appId) @include(if: $contacts) {
+    userId
+    state
+    createdAt
+    acceptedAt
+  }
+  myBlocks(appId: $appId) @include(if: $contacts) {
+    userId
+    createdAt
+  }
+  myCommSettings(appId: $appId) @include(if: $comm) {
+    appId
+    isMinor
+    voiceSend
+    voiceReceive
+    videoSend
+    videoReceive
+    choices {
+      voiceSend
+      voiceReceive
+      videoSend
+      videoReceive
+    }
+    voiceAllowed
+    videoAllowed
+    voiceConsent
+    videoConsent
+    updatedAt
+  }
+  userAppState(appId: $appId) @include(if: $appState) {
+    userId
+    appId
+    state
+    createdAt
+    updatedAt
+  }
+})gql";
+inline constexpr std::string_view kFleetPlayerReadOperationName = "FleetPlayerRead";
+
 /// fleetSessions/FleetSessions.graphql
 inline constexpr std::string_view kFleetSessionsDocument = R"gql(mutation OpenFleetSession($input: OpenFleetSessionInput!) {
   openFleetSession(input: $input) {
@@ -6373,6 +6550,7 @@ inline constexpr std::string_view kFleetSessionsIsolatedDocument = R"gql(query F
 inline constexpr std::string_view kFleetSessionsOperationName = "FleetSessions";
 
 inline constexpr std::string_view documentFor(std::string_view operationName) {
+  if (operationName == "FleetPlayerRead") return kFleetPlayerReadIsolatedDocument;
   if (operationName == "OpenFleetSession") return kOpenFleetSessionIsolatedDocument;
   if (operationName == "RefreshFleetSession") return kRefreshFleetSessionIsolatedDocument;
   if (operationName == "CloseFleetSession") return kCloseFleetSessionIsolatedDocument;

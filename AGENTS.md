@@ -188,8 +188,9 @@ byte for byte 0.94.0's.
 - **Differences from CrowdyJS's `FleetSession`**, each classified in the parity matrix (the gate
   reads `src/fleet/session.ts` since 0.40.0, `FleetSession` against `AsyncFleetSession`): ids are
   `int`, no automatic actor heartbeat (`forgetActor`), `state` for `status`, no `tick` or
-  `settled`. `carry_nowait`, `send_actor_updates` and the `send_refused` handler are CrowdyPy's
-  and CrowdyCPP's own. The table limit is CrowdyJS's since 0.41.0 (`table_limit`, `TABLE_FULL`).
+  `settled`. `carry_nowait` and `send_actor_updates` are CrowdyPy's and CrowdyCPP's own, and so
+  was the `send_refused` handler until CrowdyJS 18.44.0 (the 0.44.0 section has what still
+  differs). The table limit is CrowdyJS's since 0.41.0 (`table_limit`, `TABLE_FULL`).
 - **A player's connection** gained what CrowdyCPP 0.94.0 added to the types already bound:
   `Notification.verified`, `wrong_app` and `unsigned_notifications` in `stats()`, and `ERRC`
   through `NotCarried` (`register_replication` loops to the last `Errc`: move it when CrowdyCPP
@@ -198,8 +199,8 @@ byte for byte 0.94.0's.
   (`QUIET` switches the silence timeout and the periodic capabilities off; two tests wait about
   3 s each for a silence), `test_fleet_wire.py` holds the codec to CrowdyCPP's golden bytes, and
   `domains/test_fleet_sessions.py` covers the calls and the refusals.
-- **Benchmarks** (`benchmarks/README.md`). A batch row for a carried player costs about 1.1x a
-  player's connection's. The two findings 0.40.0 recorded against CrowdyCPP 0.94 are closed by
+- **Benchmarks** (`benchmarks/README.md`). A batch row for a carried player cost about 1.1x a
+  player's connection's through 0.43.0, and 1.22x from 0.44.0. The two findings 0.40.0 recorded against CrowdyCPP 0.94 are closed by
   0.95.0 (the latest re-check there has the numbers): section 2's receive rate is back, and
   `disconnect()` returns while datagrams still arrive. Section 2 still stops its blaster before
   it closes, so that the number is the receive path's alone.
@@ -285,7 +286,7 @@ of its `AGENTS.md` are the list of what changed; read them before a change here.
 (`dev/v18.42.0`, eaf8792), for Application API v2.95.0 and v2.95.1: an organization's open
 fleet sessions listed and ended by an admin, an app's recorded voxel edits counted and
 removed, a refresh that is safe to send again, the request path's resilience
-(cks-minecraft-mod MC-31, MC-42, MC-44), and the address a refresh answers. CrowdyCPP's own
+(the Minecraft mod team's MC-31, MC-42 and MC-44), and the address a refresh answers. CrowdyCPP's own
 CrowdyJS pin must equal CrowdyPy's (`vendor_crowdycpp.py --check`), so a release that moves
 the CrowdyJS pin vendors the CrowdyCPP release made at that pin: CrowdyJS, then CrowdyCPP,
 then CrowdyPy. **CrowdyCPP 0.96.0 changed nothing under `replication/`, `session/` or
@@ -491,7 +492,7 @@ whether its CrowdyCPP version can leave dev.
 
 ## The player pass (0.43.0)
 
-cks-minecraft-mod MC-35: a hub can tell whether Crowded Kingdoms checked the player a game
+The Minecraft mod team's MC-35: a hub can tell whether Crowded Kingdoms checked the player a game
 server names. Application API v2.96.0 issues a pass (a signed statement that this player is
 signed in to this app) with every app-token answer, and ck-exec 0.27.0 takes it in client
 frame `0x06` on a server connection. An app's setting makes `call_as` need one.
@@ -568,6 +569,197 @@ frame `0x06` on a server connection. An app's setting makes `call_as` need one.
   SDK**: the pass is proven on dev with CrowdyJS and CrowdyCPP. The live fleet suite's hub
   step has an opt-in vouch step (`CROWDY_FLEET_HUB_VOUCH=1`, `docs/e2e-coverage.md`), which
   reuses the suite's four managed players.
+
+## Named refusals, player notices and Application API v2.97.0 (0.44.0)
+
+0.44.0 vendors CrowdyCPP 0.98.0 (`dev/v0.98.0`, 0621137) with the pin at CrowdyJS 18.44.0
+(`dev/v18.44.0`, aa13593), for realtime servers v0.52.0 (on dev since 2026-12-03), Application API v2.97.0 and ck-exec
+0.28.0 (both on dev since 2026-12-02). Test and prod run realtime servers v0.51.0, Application
+API v2.96.1 and ck-exec 0.27.0. CrowdyCPP's `MIGRATION.md` 0.98.0 entry is the list of what
+changed in the core; read it before a change here.
+
+**What is native and what is Python.** The whole realtime path is CrowdyCPP's, through the
+vendored 0.98.0: the two capability bits and their advertisement, reading a refusal of 3 or
+11 bytes, verifying, reading the id only of a refusal that verified, `FLEET_PLAYER_CHANGED`,
+matching a named refusal to the sends of the last 3 seconds, the bound on those records, the
+not-present report by name, and every counter. `native/fleet_binding.cpp` adds two options,
+two setters, three kinds of row data and six counters; `native/wire_binding.cpp` adds
+`parse_fleet_refusal`, `parse_fleet_player_changed` and the numbers. Python is the facade
+(`fleet.py`: the options, the setters, the typed values, the handler dispatch),
+`crowdypy.wire`'s wrappers, and everything of the Application API half.
+
+- **A fleet batch's rows.** An error row's extras are `(code, bits, heartbeat, id)`: bit 0 of
+  the second says the frame verified and bit 1 that it was the named form and verified, and
+  the fourth is the id a verified named refusal carried (0: the session's own message, and 0
+  without the bit). `bool(extras[1])` is still "verified", so a reader written for 0.43.0
+  holds; one that compared it with 1 does not. A send-refused row's fourth extra is bits
+  (`FLEET_REFUSED_NAMED`, `_CARRIED`, `_HEARTBEAT`, `_HAS_TYPE`) with the refused message's
+  type in its second byte. A notice is a row of type 61 (`fleet.PLAYER_CHANGED`) with
+  `(player, user, what)`. A player's connection's rows are as they were.
+- **The id of a refusal is read only when the frame verified, in two places.** CrowdyCPP
+  never sets `named` for an unverified refusal, and the binding writes the id only beside
+  `named`. `Notification.player_game_token_id` reads it only beside the bit too. Keep both:
+  anyone who can reach the socket can write any id into 11 bytes.
+- **The handler keeps its two arguments.** `generic_error(notification, verified)`: CrowdyJS
+  passes the heartbeat flag third and the player fourth, and here they are
+  `notification.keepalive` and `notification.player_game_token_id` (with `named`,
+  `names_player`, `sessions_own`). A third positional argument would break every handler
+  written since 0.40.0.
+- **`send_refused` differs from CrowdyJS's on purpose, as CrowdyCPP's does:** it is also
+  called for a three-byte refusal whose sequence number can only be one player's (`named`
+  false), and `FleetSendRefused.message_type` is this SDK's and CrowdyCPP's alone.
+  `FleetSendRefused` gained four fields with defaults, so a test that compares one built
+  from four arguments now names all eight.
+- **Prose says heartbeat.** The names `notification.keepalive`, `keepalives_refused` and
+  `KEEPALIVE_ANSWER_WAIT_MS` are API and stay; new prose in README, MIGRATION and docstrings
+  says heartbeat, and the fleet sections of the README were moved to it.
+- **A handler may call back into the session.** `_dispatch` runs after the native `poll`
+  returned, with no lock held: `carry_nowait`, the blocking `carry` (its batches go to the
+  backlog), `release` and `close` are all safe from inside a handler, and the rows of the
+  batch that follow a `close` still reach their handlers. `test_fleet_v052.py` holds the
+  four cases. Keep `_dispatch` outside every lock.
+- **Nothing grows under a flood.** A notice for a player the table does not hold is counted
+  in CrowdyCPP and never becomes a row. A refusal for such a player is one `send_refused`
+  call and no state. The facade keeps nothing keyed by a player except `_carry_waiters`,
+  which only a carry fills. A new per-player cache in the facade needs a bound.
+
+**The Application API half.**
+
+- **`_schema_floor.py` is the fallback rule, shared by both clients** (`scripts/unasync.py`
+  leaves it out; it is CrowdyJS's `schema-floor.ts`). `refused_only_for_unknown_field`
+  takes exactly the refusal whose every entry has the code `GRAPHQL_VALIDATION_FAILED` and
+  the sentence for that field and type (a suggestion may follow), in a 400's JSON body or
+  as GraphQL errors. `without_field` removes the field from the document's text: the
+  package has no GraphQL parser at run time (graphql-core is a test dependency), so it
+  walks braces, strings and comments itself and raises `ValueError` at import when the
+  document does not select the field exactly once, bare, under that root field. The test
+  compares its result with the parsed document less the field.
+- **`voxels.list_by_distance` is the one call with a fallback**, because a game makes it at
+  run time (the World Stores catch-up goes through it). `_complete_through_served` is per
+  `VoxelsAPI`, so per client; nothing is shared and nothing re-probes. A rollback behind a
+  running client is followed. `ChunkStore.catch_up` still takes its `since` from its
+  caller: it does not keep `completeThrough` as its mark yet (CrowdyCPP's store does not
+  either).
+- **The floor.** `voxels.count`, `usage.app_graphql_operations`, `exec.instances` and
+  `exec.status` need v2.97.0 from 0.44.0; `fleet_sessions.player_changes` and
+  `usage.org_token_operations` are new. `test_what_needs_application_api_v2_97_is_exactly_
+  what_an_api_at_v2_96_refuses` validates every generated document against the schema less
+  what v2.97.0 added and pins the seven names. It fails on purpose when a document gains a
+  v2.97 field: then record the floor (compatibility, MIGRATION, the docstring) or give the
+  call a fallback.
+- **A request's own bearer (`request(..., bearer=)`, `query(..., bearer=)`).** Read in
+  `_send` and kept nowhere, so no later request can carry it; the one `WRONG_DATACENTER`
+  retry of the same request carries it again. `fleet_sessions.read_player` is its one
+  user. `graphql.py` is not a CODEOWNERS path, but this is a token path: a change runs the
+  security review.
+- **`start_failed` is an attribute, as `rate_limited` is** (CrowdyJS's is a property). True
+  only for `Unavailable` whose message starts `START_FAILED: `. Three places never send
+  such a call again: `_reply_to` in both connections (a reply is never sent again anyway;
+  the check keeps the rule where the retry is), and the kit runtime, which used to send an
+  `Unavailable` call again when it carried an action id.
+
+**Credentials.**
+
+- **No redirect is followed (`_no_redirect.py`, shared).** `_send` passes
+  `follow_redirects=False` on every request, which an `httpx` client obeys whatever it was
+  built with, and refuses a 3xx and an answer that was followed all the same (a history, or
+  an answer from another place than `sent_to`) with `REDIRECT_NOT_FOLLOWED`, before the
+  cookie store reads it. `websockets` follows up to ten redirects by itself:
+  `no_redirect_connect` subclasses the asyncio `connect` class, and for the threading
+  client the `reconnect` class its `connect` function builds, to return the error from
+  `process_redirect`; `socket_was_redirected` checks the opened socket's handshake request
+  as a second line. Both are used by `subscriptions.py` and by both hub connections. A new
+  place that opens a socket or sends a request with a credential does the same.
+- **Every text of a hub connection goes through one helper, `_shown`** (`exec_gateway.py`,
+  over `_scrub.py`, shared and not exported): a refused upgrade's body, a failed connect, a
+  failed send, a close reason and the reason `on_access_ended` listeners are handed. It
+  applies two rules. The first takes out the connect token wherever it stands, as it is and
+  percent-encoded any number of times, hex digits of either case, in any mix. The second
+  takes out whatever follows `token=` in a query, however the `?`, the `&` and the `=` were
+  encoded (`%3Ftoken%3D`, `%253Ftoken%253D`, `&amp;token=`), which catches a token that was
+  cut short. **The matcher is written by hand so that no compiled pattern holds the token**
+  (the `re` module keeps what it compiles); do not replace it with `re.escape`. A socket is
+  read with the endpoint it was opened with (`_read(ws, endpoint)`), since a late close of
+  an old socket quotes the old token.
+- **A library's error is never the context of an SDK error that could show a credential.**
+  It is chained only when its own text is clean (`_cause`, which also drops its traceback),
+  and the SDK error is raised after the `except` block, not inside it: `raise ... from None`
+  inside a handler still keeps `__context__`, which a crash reporter can walk. This holds
+  for a failed connect, a failed send on both hub connections (`_send_failed`), a
+  subscription's refused redirect and its missing acknowledgement, and a request the HTTP
+  client refuses (`_NotSent` in `graphql.py`). A redirect's error is never chained: it
+  holds the answer's headers. A new `except` around a socket or a request that carries a
+  credential does the same.
+- **A token is checked before a transport sees it** (`_scrub.token_problem`): visible ASCII,
+  no white space. `httpx` refuses any other header value and names the whole value in its
+  error. `query(bearer=)` and `fleet_sessions.read_player` raise a `ValueError` that
+  describes the value and never shows it; the client's own token makes `_send` raise
+  `_NotSent`, which `_attempt` turns into a `CrowdyProtocolError` with fixed text, no cause
+  and no context. **That failure touches the count of unanswered requests in neither
+  direction** (the request never left the machine), so it starts no re-discovery. `_send`
+  also catches `httpx.LocalProtocolError` and `UnicodeError` before `httpx.HTTPError`, for
+  a header of the caller's own client. The re-discovery question (`rediscover.py`) makes
+  the same check, because it logs what goes wrong.
+- **The `websockets` library logs through `crowdypy.websockets`** (`_scrub.SOCKET_LOGGER`),
+  given as `logger=` to both hub connects and the subscription connect. At DEBUG the
+  library logs the opening handshake's request line, which for a hub connection ends in
+  the connect token, and every frame, the subscription's first message with its Bearer
+  token among them. The logger's filter rewrites each record: the query, the credential
+  headers and every frame's contents are taken out, and a traceback becomes its last line,
+  scrubbed. A new place that opens a socket passes the same logger.
+- **Accepted from the 0.44.0 security review, to come back to.** (1) The frames of a
+  traceback hold `bearer`, `token` and `pass_` as locals. They are the caller's own
+  arguments, present in the caller's frames and in the HTTP library's, so nothing inside
+  the SDK removes them: a crash reporter that records locals must scrub them. The connect
+  URL is no longer a local of a frame that raises (`_open_socket` deletes it). (2)
+  `wire.FleetRefusalFrame.named` means "the 11-byte form" and `Notification.named` means
+  "the 11-byte form, verified". The codec mirrors CrowdyJS's `FleetRefusalFrame`, whose
+  field has this name and this meaning, so a rename here would part the two codecs. The
+  docstring says which one a server acts on. If CrowdyJS renames its field, follow it.
+- **`describe()` and `repr(connection)`** are what a log line shows of a hub connection
+  (CrowdyJS's `toJSON`, CrowdyCPP's `describe()`).
+- **`asdict`, `to_builtins` and unpacking expose a credential on purpose.** README and
+  MIGRATION say so, and `test_what_exposes_a_credential_on_purpose_is_named` pins the list.
+  `FleetPlayerToken`, `TokenMaterial`, `ExecVouch` and the constructor's `_Grant` answer
+  `__rich_repr__` themselves since 0.44.0. The generated input structs (a password, an
+  assertion) do not, because generated code is never edited: do not log one.
+
+**Promotion.** 0.44.0 cannot leave dev as it is, for the reason 0.40.0 and 0.42.0 could not:
+CrowdyCPP 0.98.0 stays on dev (its documents for the v2.97 fields sit in its headers until
+the published schema has them), a promotion re-makes the pins from CrowdyCPP's tag on the
+destination tier, and there will be no `test/v0.98.0`. The release for test and prod is
+0.44.1, with the CrowdyCPP release that is promoted (0.98.1) vendored. It also waits on the
+operator's word (dev only until the Minecraft mod team has tested), on CrowdyJS 18.44.0 on
+the tier, and on Application API v2.97.0 there for the six calls. A merge onto `test` or
+`prod` conflicts only in the files the promotion takes from the source (the pins, the
+vendored tree, the fixtures, the parity matrix).
+
+**Benchmarks** (`benchmarks/README.md`, "Re-check, 0.44.0"). A player's connection sends as
+before. A fleet session's send costs 91 ns more for each carried player (1.22x a player's
+connection's batch row, where it was 1.1x): CrowdyCPP 0.98.0 records each send for 3
+seconds to match a named refusal to it. **Receiving on a player's connection measured 7%
+lower** (1.57 against 1.70 million notifications a second in section 2), and the 0.43.0
+binding built on 0.98.0's sources measured the same, so the difference is in the vendored
+core and its cause is not identified. It is reported to CrowdyCPP's owner; run section 2
+again when the next CrowdyCPP is vendored.
+
+**The live run.** 57 of 57 checks, twice, on dev on 2026-12-04, and once more that day
+after the security review's fixes (`docs/e2e-coverage.md`), in
+the C++ proof's throwaway organization. Observed there, and stated in README and MIGRATION:
+a change of contacts, blocks or communication settings is a notice with `contacts` and
+`comm` both set, twice, two seconds apart; a block notifies both players; an app-state
+change notifies nobody today; `player_changes`' `as_of` and `completeThrough` are 30
+seconds behind. **App-state notices will be off by default and switched on per app by the
+organization (the operator's decision of 2026-12-04); team and channel notices arrive once
+the Application API sends them. Promise no date and no field name for either.**
+
+- **Tests.** `tests/unit/test_fleet_v052.py` (the fixture against the codec and through a
+  session, the two requests, a refusal by name, an unverified one, the heartbeat, the
+  notice, the bound, a flood, handlers that call back), `tests/unit/domains/
+  test_application_api_v2_97.py` (the calls, the bearer, the fallback, the floor) and
+  `tests/unit/test_credentials_stay_put.py` (redirects, the connect token, what prints).
+  The fake realtime server never sends a refusal by itself, so a test of the session's
+  receive path waits on a counter (`poll_until`) and never on a sleep.
 
 ## Releasing
 

@@ -88,6 +88,10 @@ class ChunksAPI(Domain):
         untouched. Needs an app-scoped token for the app and ``manage_apps`` or edit
         permission on the chunk: ``FORBIDDEN`` without it, and while the app's wilderness is
         closed for a chunk only its world grid covers.
+
+        A write that cannot be recorded in time is refused ``PLATFORM_BUSY`` and nothing is
+        written (Application API v2.97.0): :func:`crowdypy.errors.platform_busy_of` reads
+        it, with the wait the API names. Send the write again after that wait.
         """
         result: dict[str, Any] = await self._request(ops.UPDATE_CHUNK, {"input": input})
         return result

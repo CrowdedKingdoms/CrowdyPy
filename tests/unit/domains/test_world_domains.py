@@ -530,7 +530,13 @@ async def test_method_sends_its_operation(
 
 @pytest.mark.parametrize("domain", list(PORTED), ids=lambda domain: domain.__name__)
 def test_public_methods_are_the_crowdyjs_set(domain: type[Domain]) -> None:
-    public = {name for name in vars(domain) if not name.startswith("_")}
+    # Methods: a read-only property (`VoxelsAPI.complete_through_served`, CrowdyCPP's
+    # `completeThroughServed()`) sends nothing and has no case.
+    public = {
+        name
+        for name, value in vars(domain).items()
+        if not name.startswith("_") and not isinstance(value, property)
+    }
     assert public == PORTED[domain]
     assert all(inspect.iscoroutinefunction(getattr(domain, name)) for name in public)
 

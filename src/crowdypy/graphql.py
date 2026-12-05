@@ -22,7 +22,9 @@ import msgspec
 
 from crowdypy._default_origin import CROWDY_DEFAULT_HTTP_ORIGIN
 from crowdypy._dropped_read import got_no_answer
+from crowdypy._no_redirect import REDIRECT_NOT_FOLLOWED, answered_with_redirect
 from crowdypy._operation import Operation
+from crowdypy._scrub import token_problem
 from crowdypy._version import __version__
 from crowdypy.datacenter_redirect import DatacenterMove, move_from_errors
 from crowdypy.errors import (
@@ -32,6 +34,7 @@ from crowdypy.errors import (
     CrowdyGraphQLError,
     CrowdyHttpError,
     CrowdyNetworkError,
+    CrowdyProtocolError,
     CrowdyTimeoutError,
     CrowdyUserCodeFaultError,
 )
@@ -42,6 +45,7 @@ from crowdypy.session import SessionStore
 __all__ = [
     "DEFAULT_CONNECT_TIMEOUT_S",
     "DEFAULT_TIMEOUT_S",
+    "REDIRECT_NOT_FOLLOWED",
     "AsyncGraphQLClient",
     "UnreachableHandler",
     "WrongDatacenterHandler",
@@ -83,6 +87,22 @@ def _one_line(error: BaseException) -> str:
     return " ".join(str(error).split())[:200]
 
 
+class _NotSent(Exception):
+    """A request that never left this machine: its token cannot travel in a header, or the
+    HTTP client refused it before sending. It says nothing about the endpoint, so the
+    transport neither counts it as a request that got no answer nor as an answer. Its text
+    is fixed and never holds a header."""
+
+
+#: What an error says of a request the HTTP client refused before sending. The HTTP
+#: client's own text is not shown: it names the header it refused, value included.
+_REFUSED_BY_HTTP_CLIENT = (
+    "the request was not sent: the HTTP client refused it before sending, for a header's "
+    "value it cannot carry or for the state of its connection. What the HTTP client said "
+    "is not shown, because it can hold the request's headers."
+)
+
+
 def _raise_for_errors(errors: list[Mapping[str, Any]]) -> None:
     # Subclasses rather than codes to remember: every existing `except
     # CrowdyGraphQLError` keeps working, and only code that wants to tell "your app is
@@ -99,6 +119,15 @@ class AsyncGraphQLClient:
 
     Most callers use the typed sub-clients on the client; ``client.graphql`` is the
     escape hatch for a field no sub-client wraps yet.
+
+    **It follows no HTTP redirect.** The Application API never answers a GraphQL request
+    with one, so a redirect is refused as a :class:`~crowdypy.errors.CrowdyHttpError` whose
+    text is :data:`REDIRECT_NOT_FOLLOWED`, and the request, with its Bearer token, goes
+    nowhere else. Every request asks for no redirect whatever the ``http_client`` it was
+    given does for its own requests, and an ``httpx`` client obeys that. **An
+    ``http_client`` you supply must not follow a redirect by itself** (a transport or a
+    hook of its own that sends the request on): the SDK refuses an answer it can tell was
+    followed, and cannot tell every one.
     """
 
     def __init__(
@@ -217,15 +246,17 @@ class AsyncGraphQLClient:
         *,
         timeout: float | None = None,
         endpoint: str | None = None,
+        bearer: str | None = None,
     ) -> dict[str, Any]:
-        """Send one generated (or inline) operation and return its ``data``. ``timeout`` and
-        ``endpoint`` are :meth:`query`'s."""
+        """Send one generated (or inline) operation and return its ``data``. ``timeout``,
+        ``endpoint`` and ``bearer`` are :meth:`query`'s."""
         result: dict[str, Any] = await self.query(
             operation.document,
             variables,
             operation_name=operation.name,
             timeout=timeout,
             endpoint=endpoint,
+            bearer=bearer,
         )
         return result
 
@@ -237,16 +268,43 @@ class AsyncGraphQLClient:
         operation_name: str | None = None,
         timeout: float | None = None,
         endpoint: str | None = None,
+        bearer: str | None = None,
     ) -> Any:
         """Send a raw GraphQL document. Prefer :meth:`request` with an :class:`Operation`.
 
         ``timeout`` (seconds) is this request's own wait in place of the client's.
         ``endpoint`` sends this request to that GraphQL endpoint in place of the one in use,
         which is how a call that is sent again reaches the address its first try went to; a
-        ``WRONG_DATACENTER`` retry still goes where the client moved."""
+        ``WRONG_DATACENTER`` retry still goes where the client moved.
+
+        ``bearer`` sends this request with that Bearer token in place of the client's own,
+        which is left as it is (0.44.0). For a server that holds its players' app tokens
+        and reads for one of them (``fleet_sessions.read_player``): one request, no second
+        client. It is used for this request alone (its one ``WRONG_DATACENTER`` retry
+        included) and kept nowhere: :meth:`bearer` still answers the client's own token,
+        and the next request carries that.
+
+        A token is a string of visible ASCII characters with no white space. Anything else
+        is refused before a request is made, with a ``ValueError`` that describes the value
+        and never shows it: a line break at the end of a token read from a file is the
+        usual cause. The client's own token is held to the same rule when a request is
+        sent: a request whose token cannot travel in a header raises
+        :class:`~crowdypy.errors.CrowdyProtocolError`, is not sent, and does not count as a
+        request the endpoint did not answer."""
+        if bearer is not None:
+            problem = token_problem(bearer)
+            if problem is not None:
+                # Described and never shown: a message is logged. An HTTP library that
+                # refuses a header names the whole value, so the check is made here.
+                raise ValueError(
+                    "a request's own bearer is a token of visible ASCII characters with no "
+                    f"white space, and was given {problem}"
+                )
         sent_to = endpoint or self._endpoint
         try:
-            return await self._attempt(document, variables, operation_name, sent_to, timeout)
+            return await self._attempt(
+                document, variables, operation_name, sent_to, timeout, bearer
+            )
         except CrowdyGraphQLError as error:
             move = move_from_errors(error.graphql_errors)
             if move is None or self._on_wrong_datacenter is None:
@@ -274,13 +332,15 @@ class AsyncGraphQLClient:
                 move.app_datacenter or "the app's datacenter",
                 move.application_api_url,
             )
-            return await self._attempt(document, variables, operation_name, self._endpoint, timeout)
+            return await self._attempt(
+                document, variables, operation_name, self._endpoint, timeout, bearer
+            )
 
     async def prime_lb_cookie(self) -> None:
         """Ask the load balancer for its pin before opening a realtime socket."""
         if self._lb_cookie_store is None or self._lb_cookie_store.get_value():
             return
-        await self._attempt("{ __typename }", None, None, self._endpoint, None)
+        await self._attempt("{ __typename }", None, None, self._endpoint, None, None)
 
     async def _attempt(
         self,
@@ -289,15 +349,25 @@ class AsyncGraphQLClient:
         operation_name: str | None,
         sent_to: str,
         timeout: float | None,
+        bearer: str | None,
     ) -> Any:
+        not_sent: str | None = None
+        result: Any = None
         try:
-            result = await self._send(document, variables, operation_name, sent_to, timeout)
+            result = await self._send(document, variables, operation_name, sent_to, timeout, bearer)
+        except _NotSent as refused:
+            not_sent = str(refused)
         except CrowdyError as error:
             if got_no_answer(error):
                 await self._note_no_answer(sent_to, error)
             else:
                 self._note_answer(sent_to)  # a refusal is an answer: the endpoint is there
             raise
+        if not_sent is not None:
+            # Raised here, outside the handler, so the error has no cause and no context.
+            # The request never left this machine: it says nothing about the endpoint, and
+            # the count of requests it did not answer is left as it is.
+            raise CrowdyProtocolError(not_sent)
         self._note_answer(sent_to)
         return result
 
@@ -341,12 +411,24 @@ class AsyncGraphQLClient:
         operation_name: str | None,
         sent_to: str,
         timeout: float | None,
+        bearer: str | None,
     ) -> Any:
         wait = self._timeout if timeout is None else timeout
         connect = min(wait, self._connect_timeout) if self._connect_timeout > 0 else wait
         headers = {"Content-Type": "application/json", "User-Agent": _USER_AGENT}
-        token = self._session.get_token()
+        # This request's own bearer when it has one; the client's otherwise. Read here and
+        # kept nowhere, so no later request can carry another request's token.
+        token = bearer if bearer is not None else self._session.get_token()
         if token:
+            problem = token_problem(token)
+            if problem is not None:
+                # The client's own token (a request's own was checked in `query`). The HTTP
+                # library would refuse the header and name its whole value.
+                raise _NotSent(
+                    "the request was not sent: the client's token cannot travel in a header. "
+                    f"It is {problem}. Strip the token where it is read, then give it to the "
+                    "client again."
+                )
             headers["Authorization"] = f"Bearer {token}"
         lb_cookie = self._lb_cookie_store.header_value() if self._lb_cookie_store else None
         if lb_cookie:
@@ -354,13 +436,23 @@ class AsyncGraphQLClient:
         body: dict[str, Any] = {"query": document, "variables": dict(variables or {})}
         if operation_name:
             body["operationName"] = operation_name
+        response: Any = None
         try:
             response = await self._http.post(
                 sent_to,
                 content=_JSON_ENCODER.encode(body),
                 headers=headers,
                 timeout=httpx.Timeout(wait, connect=connect),
+                # The request and its Bearer token go to `sent_to` and nowhere a redirect
+                # names, whatever the HTTP client the caller gave does for its own requests.
+                follow_redirects=False,
             )
+        except (httpx.LocalProtocolError, UnicodeError):
+            # The HTTP client refused the request before it sent it: a header it cannot
+            # carry (the caller's client's own, or the balancer cookie), or the state of
+            # its connection. Its text names the header's whole value, so nothing of it is
+            # kept: the error is raised below, outside this handler.
+            response = None
         except httpx.ConnectTimeout as exc:
             # No connection in the time connecting may take: nothing answers there.
             raise CrowdyTimeoutError(connect * 1000) from exc
@@ -368,6 +460,12 @@ class AsyncGraphQLClient:
             raise CrowdyTimeoutError(wait * 1000) from exc
         except httpx.HTTPError as exc:
             raise CrowdyNetworkError(exc) from exc
+        if response is None:
+            raise _NotSent(_REFUSED_BY_HTTP_CLIENT)
+        redirect = answered_with_redirect(response, sent_to)
+        if redirect is not None:
+            # Nothing of the answer is read: not its body, its cookies or where it pointed.
+            raise CrowdyHttpError(redirect, REDIRECT_NOT_FOLLOWED)
         if self._lb_cookie_store is not None:
             self._lb_cookie_store.ingest_set_cookie(response.headers.get_list("set-cookie"))
         if response.status_code < 200 or response.status_code >= 300:

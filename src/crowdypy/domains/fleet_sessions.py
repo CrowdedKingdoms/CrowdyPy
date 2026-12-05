@@ -1,6 +1,7 @@
 """Fleet sessions for an organization's own game servers (``client.fleet_sessions``, also
 ``client.admin.fleet_sessions``). Application API v2.89.0; :meth:`FleetSessionsAPI.list` and
-an admin's :meth:`FleetSessionsAPI.close` need v2.95.0.
+an admin's :meth:`FleetSessionsAPI.close` need v2.95.0, and
+:meth:`FleetSessionsAPI.player_changes` v2.97.0.
 
 A fleet session is one realtime session a game server opens for itself, in which it carries
 the players who are on it. A player still signs in once, when they join the game (the
@@ -61,13 +62,15 @@ the readers in :mod:`crowdypy.errors`:
 from __future__ import annotations
 
 import builtins  # FleetSessionsAPI.list shadows the builtin in the class's annotations
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import msgspec
 
 from crowdypy._generated import inputs
 from crowdypy._generated import operations as ops
+from crowdypy._scrub import token_problem
 from crowdypy._server_only import (
     assert_organization_server,
     assert_organization_server_for_org_token,
@@ -76,12 +79,25 @@ from crowdypy.domains._base import Domain, omit_none
 from crowdypy.utils import bigint, redacted_rich_repr
 
 __all__ = [
+    "PLAYER_CHANGES_MAX_USER_IDS",
+    "FleetPlayerRead",
     "FleetServer",
     "FleetSessionAnswer",
     "FleetSessionListing",
     "FleetSessionsAPI",
+    "PlayerChange",
+    "PlayerChanges",
     "fleet_current_server",
 ]
+
+#: The most player ids one :meth:`FleetSessionsAPI.player_changes` call names.
+PLAYER_CHANGES_MAX_USER_IDS = 1_000
+
+_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+
+# The bits of a ``player_changed`` notice's ``what`` (``crowdypy.wire.FleetPlayerChange``),
+# kept as numbers here so this module loads no native code.
+_GROUPS, _CONTACTS, _COMM, _APP_STATE = 1, 2, 4, 8
 
 
 class FleetServer(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -151,6 +167,109 @@ class FleetSessionListing(msgspec.Struct, rename="camel", frozen=True, kw_only=T
     refreshed_at: str
     #: When the session ends unless it is refreshed first: 24 hours after ``refreshed_at``.
     expires_at: str
+
+
+class PlayerChange(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    """One player's entry in :class:`PlayerChanges`: the ``user_id`` and when each thing a
+    game server keeps about the player last changed in the app. A time is ``None`` until
+    that thing first changes.
+
+    ============================ ========================================== ======================
+    Time                         What changed                               Read it again with
+    ============================ ========================================== ======================
+    ``groups_changed_at``        teams and channels: memberships, bans,     ``myTeams``,
+                                 roles, and the teams and channels          ``myChannels``
+                                 themselves
+    ``contacts_changed_at``      contacts and blocks                        ``myContacts``,
+                                                                            ``myBlocks``
+    ``comm_changed_at``          communication settings                     ``myCommSettings``
+    ``app_state_changed_at``     app state                                  ``userAppState``
+    ============================ ========================================== ======================
+
+    :meth:`FleetSessionsAPI.read_player` sends those reads as one request.
+    """
+
+    user_id: str
+    groups_changed_at: str | None = None
+    contacts_changed_at: str | None = None
+    comm_changed_at: str | None = None
+    app_state_changed_at: str | None = None
+
+
+class PlayerChanges(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    """What :meth:`FleetSessionsAPI.player_changes` answers."""
+
+    #: The time to pass as ``since`` in the next call. It is behind the read, so that a
+    #: change being saved during one call is in the next: a read with ``since`` names again
+    #: whoever changed in that window.
+    as_of: str
+    #: One entry for each player named that has a time to answer, in order of ``user_id``.
+    players: list[PlayerChange] = []
+
+
+class FleetPlayerRead(msgspec.Struct, frozen=True, kw_only=True):
+    """What :meth:`FleetSessionsAPI.read_player` read for one player, in one request. A
+    field is ``None`` for what was not asked for."""
+
+    #: ``myTeams``: the player's teams in the app, with roles and permissions (``groups``).
+    teams: list[dict[str, Any]] | None = None
+    #: ``myChannels``: the player's channels in the app, with roles and permissions
+    #: (``groups``).
+    channels: list[dict[str, Any]] | None = None
+    #: ``myContacts``: the player's accepted contacts in the app (``contacts``).
+    contacts: list[dict[str, Any]] | None = None
+    #: ``myBlocks``: the players the player blocked in the app (``contacts``).
+    blocks: list[dict[str, Any]] | None = None
+    #: ``myCommSettings``: the player's voice and video settings in the app (``comm``).
+    comm_settings: dict[str, Any] | None = None
+    #: ``userAppState``: the player's state in the app (``app_state``). Also ``None`` when
+    #: it was asked for and the player has none in the app.
+    app_state: dict[str, Any] | None = None
+
+
+def _player_id(value: object) -> str:
+    """A player's user id as the decimal string a BigInt travels as. What is not one is
+    described and never shown: a token given where an id belongs must not reach a message."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    # ASCII digits with at most one sign: what a BigInt is on the wire.
+    if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value.strip(" \t\n\r")):
+        return value.strip(" \t\n\r")
+    given = (
+        f"a string of {len(value)} characters"
+        if isinstance(value, str)
+        else f"a value of type {type(value).__name__}"
+    )
+    raise ValueError(
+        f"fleet_sessions.player_changes takes user ids as whole numbers, and was given {given}"
+    )
+
+
+def _selection(what: Any) -> int:
+    """Which of a player's things ``read_player`` reads, as the bits of a notice's ``what``:
+    a ``player_changed`` notice's ``what`` as it is (an object with ``groups``, ``contacts``,
+    ``comm`` and ``app_state``), a mapping with those names (``appState`` too), or
+    ``crowdypy.wire.FleetPlayerChange`` flags. Only a name that is ``True`` is read."""
+    if what is None:
+        return _GROUPS | _CONTACTS | _APP_STATE
+    if isinstance(what, bool):
+        raise TypeError("fleet_sessions.read_player takes `what` as flags, an object or a mapping")
+    if isinstance(what, int):
+        return int(what) & (_GROUPS | _CONTACTS | _COMM | _APP_STATE)
+
+    def read(*names: str) -> bool:
+        for name in names:
+            value = what.get(name) if isinstance(what, Mapping) else getattr(what, name, None)
+            if value is not None:
+                return value is True
+        return False
+
+    return (
+        (_GROUPS if read("groups") else 0)
+        | (_CONTACTS if read("contacts") else 0)
+        | (_COMM if read("comm") else 0)
+        | (_APP_STATE if read("app_state", "appState") else 0)
+    )
 
 
 def _server_fields(server: Any) -> tuple[Any, Any, Any]:
@@ -329,3 +448,142 @@ class FleetSessionsAPI(Domain):
         )
         payload = await self._request(ops.FLEET_SESSIONS, variables)
         return msgspec.convert(payload, builtins.list[FleetSessionListing])
+
+    async def player_changes(
+        self,
+        app_id: str | int,
+        user_ids: Iterable[str | int],
+        since: str | None = None,
+    ) -> PlayerChanges:
+        """When the things a game server keeps about its players last changed
+        (``playerChanges``; 0.44.0, Application API v2.97.0): for up to
+        :data:`PLAYER_CHANGES_MAX_USER_IDS` players of one app, when each player's teams and
+        channels, contacts and blocks, communication settings and app state last changed
+        (:class:`PlayerChange`).
+
+        **Call it every few seconds for the players the server carries, with ``since`` set
+        to the last answer's ``as_of``.** When one of a player's times differs from the one
+        you hold, read that thing again with the player's app token (:meth:`read_player`
+        sends the reads as one request). Without ``since`` the answer is every named player
+        that has a time: that is how a server starts, and a full check to run now and then.
+
+        - **A player who is missing from the answer is one to keep as you have them:**
+          nothing changed since ``since``, nothing has changed for the player in this app
+          yet, or the id is not a player of this app.
+        - **A player's presence in the answer is not a change.** ``as_of`` is 30 seconds
+          behind the read, so that a change being saved during one call is in the next. A
+          read with ``since`` therefore names again whoever changed in that window. Keep
+          each player's four times, compare each with the one you hold, and read again only
+          when it differs.
+        - **The times are the database's clock.** Compare them with each other and with
+          ``since``, never with your own clock.
+
+        With a fleet session on realtime servers v0.52.0, a ``player_changed`` notice says
+        the same a moment after the change. A notice can be lost, and some changes bring
+        none, so this call is the backstop behind it, and the one way to hear of a change
+        on an older realtime server.
+
+        Two callers: a game server, with an org token that holds the scope
+        ``fleet:session`` and whose organization owns the app, or an admin of that
+        organization with a session that holds ``manage_players``. With a session as the
+        bearer the call also runs in a page.
+
+        ``user_ids`` are the players' user ids (``FleetCarryResult.user_id``; a repeated id
+        is asked about once). ``since`` is an ISO 8601 time: the last answer's ``as_of``.
+        It is sent only when given.
+
+        Raises :class:`ValueError` before any request for more than
+        :data:`PLAYER_CHANGES_MAX_USER_IDS` ids (the message names the count and no id) and
+        for an id that is not a whole number (the message does not show it);
+        :class:`crowdypy.errors.CrowdyGraphQLError` with ``FORBIDDEN`` (the org token lacks
+        ``fleet:session``, or the user does not hold ``manage_players``) or
+        ``SCOPE_MISSING`` (the app is not the token's organization's, or is outside the
+        token's app list); and :class:`crowdypy.errors.CrowdyHttpError` with status 400
+        from an Application API before v2.97.0, which has no such field: keep your periodic
+        re-read of each player there.
+        """
+        self._assert_server_for_org_token("fleet_sessions.player_changes")
+        named = builtins.list(user_ids)
+        if len(named) > PLAYER_CHANGES_MAX_USER_IDS:
+            raise ValueError(
+                f"fleet_sessions.player_changes names at most {PLAYER_CHANGES_MAX_USER_IDS} "
+                f"players a call, and was given {len(named)}"
+            )
+        variables: dict[str, Any] = {
+            "appId": bigint(app_id),
+            "userIds": [_player_id(user_id) for user_id in named],
+        }
+        if since is not None:
+            variables["since"] = since
+        payload = await self._request(ops.PLAYER_CHANGES, variables)
+        return msgspec.convert(payload, PlayerChanges)
+
+    async def read_player(self, app_id: str | int, token: str, what: Any = None) -> FleetPlayerRead:
+        """Read what a game server keeps about one player, as ONE request sent with that
+        player's app token (0.44.0): the player's teams and channels (``myTeams``,
+        ``myChannels``), contacts and blocks (``myContacts``, ``myBlocks``) and app state
+        (``userAppState``), and on request the communication settings
+        (``myCommSettings``). They are fields of one query, so one HTTP request carries
+        them all. It needs no newer Application API than the single reads.
+
+        Use it when a player joins, when :meth:`player_changes` answers a time that differs
+        from the one you hold, and on a ``player_changed`` notice of a fleet session. Pass
+        ``what`` to read only what changed; a notice's ``what`` can be passed as it is.
+
+        **The request carries the player's token and not the client's own.** The client
+        keeps its own bearer (the org token, on a game server), nothing is stored, and no
+        later request carries the player's token. The player's token is the one
+        ``mintManagedPlayerToken`` or ``refreshAppToken`` answered for this app. The
+        Application API refuses any other kind of token for these reads.
+
+        ``what`` says which things to read: a notice's ``what`` (an object with
+        ``groups``, ``contacts``, ``comm`` and ``app_state``), a mapping with those names,
+        or :class:`crowdypy.wire.FleetPlayerChange` flags. Only a name that is ``True`` is
+        read. Left out: teams and channels, contacts and blocks, and app state. The
+        communication settings are read only when ``comm`` is asked for.
+
+        Raises :class:`ValueError` before any request for a token that is not a string of
+        visible ASCII characters with no white space (the message says what kind of value
+        it was, never the value: a line break at the end of a token read from a file is
+        the usual cause) and for a ``what`` that selects nothing; and
+        :class:`crowdypy.errors.CrowdyGraphQLError` as the single reads do:
+        ``UNAUTHENTICATED`` for a token that expired or was revoked, ``FORBIDDEN`` for a
+        player without access to the app.
+        """
+        problem = token_problem(token)
+        if problem is not None:
+            # Described and never shown, and checked before the transport sees it.
+            raise ValueError(
+                "fleet_sessions.read_player takes the player's app token, a string of visible "
+                f"ASCII characters with no white space, and was given {problem}"
+            )
+        selected = _selection(what)
+        if not selected:
+            raise ValueError(
+                "fleet_sessions.read_player was asked to read nothing: set groups, contacts, "
+                "comm or app_state"
+            )
+        groups = bool(selected & _GROUPS)
+        contacts = bool(selected & _CONTACTS)
+        comm = bool(selected & _COMM)
+        app_state = bool(selected & _APP_STATE)
+        data = await self._graphql.request(
+            ops.FLEET_PLAYER_READ,
+            {
+                "appId": bigint(app_id),
+                "groups": groups,
+                "contacts": contacts,
+                "comm": comm,
+                "appState": app_state,
+            },
+            bearer=token,
+        )
+        answer: Mapping[str, Any] = data if isinstance(data, Mapping) else {}
+        return FleetPlayerRead(
+            teams=(answer.get("myTeams") or []) if groups else None,
+            channels=(answer.get("myChannels") or []) if groups else None,
+            contacts=(answer.get("myContacts") or []) if contacts else None,
+            blocks=(answer.get("myBlocks") or []) if contacts else None,
+            comm_settings=answer.get("myCommSettings") if comm else None,
+            app_state=answer.get("userAppState") if app_state else None,
+        )

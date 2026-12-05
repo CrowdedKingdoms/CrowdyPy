@@ -42,7 +42,7 @@ from crowdypy.errors import (
 )
 from crowdypy.estate import same_estate_hosts, why_host_not_plain
 from crowdypy.utils import bigint, decode_base64, encode_base64, redacted_rich_repr
-from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCallAsPolicy, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
+from crowdypy.domains.exec import CrowdyExecError, ExecAppStatus, ExecBuild, ExecBuildArtifact, ExecCallAsPolicy, ExecCrate, ExecDeployResult, ExecEndpoint, ExecEndpointStat, ExecGridClientMod, ExecHeldBack, ExecHeldBackInstance, ExecInstance, ExecLogLine, ExecMod, ExecModClient, ExecModClientArtifact, ExecModClientArtifactBytes, ExecModListing, ExecModSwitch, ExecRestartResult, ExecSourceFile, ExecStarter, ExecStarterPack, ExecStudioSource, ExecVersion, OrgComputeCeiling, _Url  # one class in both clients
 
 if TYPE_CHECKING:
     from crowdypy.exec_gateway import ExecConnection
@@ -52,6 +52,7 @@ __all__ = [
     "EXEC_CLIENT_ABI_VERSION",
     "EXEC_PASS_INVALID",
     "EXEC_PASS_REQUIRED",
+    "EXEC_START_FAILED",
     "EXEC_STATUSES",
     "CrowdyExecError",
     "ExecAPI",
@@ -64,6 +65,8 @@ __all__ = [
     "ExecEndpoint",
     "ExecEndpointStat",
     "ExecGridClientMod",
+    "ExecHeldBack",
+    "ExecHeldBackInstance",
     "ExecInstance",
     "ExecLogLine",
     "ExecMod",
@@ -162,6 +165,11 @@ EXEC_PASS_REQUIRED: Final = "PASS_REQUIRED"
 #: How a ``Denied`` reply's text starts, before ``": "``, when a pass that was shown was not
 #: taken.
 EXEC_PASS_INVALID: Final = "PASS_INVALID"
+#: How an ``Unavailable`` reply starts, before ``": "``, when the hub called did not start
+#: because its own code failed its start (ck-exec 0.28.0): its ``spawn`` or ``load``
+#: returned an error, trapped, ran out of fuel or time, or its module could not be loaded.
+#: The reason follows the colon, and may change: match the code.
+EXEC_START_FAILED: Final = "START_FAILED"
 
 
 def _retry_in_ms(digits: str) -> int:
@@ -170,6 +178,10 @@ def _retry_in_ms(digits: str) -> int:
     if len(digits) > 12:
         return MAX_RETRY_AFTER_WAIT_MS
     return int(retry_wait_ms(int(digits)))
+
+
+
+
 
 
 
@@ -521,13 +533,41 @@ class ExecAPI(Domain):
         )
         return msgspec.convert(rows, list[ExecLogLine])
 
-    def instances(self, app_id: str | int) -> list[ExecInstance]:
-        """What the execution manager has placed for the app.
+    def instances(
+        self,
+        app_id: str | int,
+        *,
+        held_back: bool | None = None,
+        node_type: str | None = None,
+        key: str | None = None,
+    ) -> list[ExecInstance]:
+        """What the execution manager has placed for the app: its instances, each with its
+        phase and host, whether the platform is holding it back and why, and what its last
+        start and its last snapshot used of their fuel (:class:`ExecInstance`). Sorted by
+        node type and key. Requires ``view_compute_diagnostics``.
 
-        Each instance says whether it is ``orphaned`` (its type no longer deployed), which
-        needs Game API v2.58.0. Requires ``view_compute_diagnostics``.
+        Without a filter it lists every instance. ``held_back=True`` lists only what is
+        wrong: an instance whose start failed, or that crashes in a loop (``False``: only
+        those the platform is not holding back). ``node_type`` (a type of the manifest, or
+        a mod as ``mod:<name>``) and ``key`` (with ``node_type``, the one instance at that
+        address; the root hub's key is the empty string) narrow it to one node type or one
+        instance, so an app with thousands of instances is not read whole to find one.
+
+        **From 0.44.0 it needs Application API v2.97.0,** with or without a filter: it
+        selects the new fields, which an earlier API refuses (HTTP 400). The fields
+        themselves need hub servers on ck-exec 0.28.0 and are ``None`` before it.
         """
-        rows = self._request(ops.EXEC_INSTANCES, {"appId": bigint(app_id)})
+        rows = self._request(
+            ops.EXEC_INSTANCES,
+            omit_none(
+                {
+                    "appId": bigint(app_id),
+                    "heldBack": held_back,
+                    "nodeType": node_type,
+                    "key": key,
+                }
+            ),
+        )
         return msgspec.convert(rows, list[ExecInstance])
 
     def versions(self, app_id: str | int) -> list[ExecVersion]:
@@ -566,7 +606,15 @@ class ExecAPI(Domain):
         return msgspec.convert(rows, list[ExecEndpointStat])
 
     def status(self, app_id: str | int) -> ExecAppStatus:
-        """The active version and the switches. Requires ``view_compute_diagnostics``."""
+        """The active version and the switches, and ``held_back``: how many of the app's
+        instances the platform is holding back because their start failed or they crash in
+        a loop, with the first few (:class:`ExecHeldBack`). Read it at the start of a run:
+        a hub that cannot start is down until its code or its saved state changes, and
+        calling it again does not help. Requires ``view_compute_diagnostics``.
+
+        **From 0.44.0 it needs Application API v2.97.0:** it selects ``heldBack``, which an
+        earlier API refuses (HTTP 400). ``held_back`` is ``None`` from hub servers before
+        ck-exec 0.28.0."""
         payload = self._request(ops.EXEC_APP_STATUS, {"appId": bigint(app_id)})
         return msgspec.convert(payload, ExecAppStatus)
 
@@ -649,7 +697,10 @@ class ExecAPI(Domain):
 
         A deploy changes what new instances run and leaves the running ones of the types it
         keeps on their version (it stops those of a type it drops itself); this moves them
-        without switching the type off. Requires ``manage_compute``.
+        without switching the type off. It also ends the wait of the type's instances that
+        are held back (:class:`ExecInstance`): each is started at its next call, from the
+        same saved state, so restart a type whose start failed only once what made it fail
+        has changed. Requires ``manage_compute``.
         """
         payload = self._request(
             ops.EXEC_RESTART_TYPE, {"appId": bigint(app_id), "nodeType": node_type}
