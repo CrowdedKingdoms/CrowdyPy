@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: 659f4bd04f5ec25644a7b222b2723744780dffd6b32986a9c91f53b8b1012d23
+schema.gql sha256: 4714b73119a942e671338b37299fceb98784bc36403449fa2f4e704c52a1f398
 """
 
 from __future__ import annotations
