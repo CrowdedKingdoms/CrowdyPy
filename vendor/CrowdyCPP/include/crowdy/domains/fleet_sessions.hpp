@@ -254,23 +254,11 @@ class FleetSessionsAPI : public DomainBase {
                     });
   }
 
-  /// The PlayerChanges document (0.98.0). It is written here because the published schema
-  /// this SDK generates from does not carry Application API v2.97.0 yet; it moves to
-  /// operations/fleetSessions/ when it does (AGENTS.md, "What to do when the published
-  /// schema has v2.97").
+  /// The PlayerChanges document (0.98.0). Generated from operations/fleetSessions/ since
+  /// 0.98.1, the same bytes 0.98.0 wrote out here while the published schema did not carry
+  /// Application API v2.97.0.
   static constexpr std::string_view kPlayerChangesDocument =
-      R"gql(query PlayerChanges($appId: BigInt!, $userIds: [BigInt!]!, $since: DateTime) {
-  playerChanges(appId: $appId, userIds: $userIds, since: $since) {
-    asOf
-    players {
-      userId
-      groupsChangedAt
-      contactsChangedAt
-      commChangedAt
-      appStateChangedAt
-    }
-  }
-})gql";
+      gen::fleetSessions::kPlayerChangesDocument;
 
   /// When the things a game server keeps about its players last changed (`playerChanges`;
   /// 0.98.0, Application API v2.97.0): for up to kPlayerChangesMaxUserIds players of one

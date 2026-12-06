@@ -864,68 +864,15 @@ class ExecAPI : public DomainBase {
   void instancesAsync(std::string appId, graphql::GraphQLCallback done) const;
   void instancesAsync(std::string appId, const ExecInstancesFilter& filter,
                       graphql::GraphQLCallback done) const;
-  /// The ExecInstances and ExecAppStatus documents as 0.98.0 sends them: the generated ones
-  /// with what Application API v2.97.0 added (the filter and nine fields of an instance;
-  /// `heldBack` of a status). They are written here because the published schema
-  /// this SDK generates from does not carry v2.97.0 yet; they move to
-  /// operations/exec/Exec.graphql when it does (AGENTS.md, "What to do when the published
-  /// schema has v2.97").
+  /// The ExecInstances and ExecAppStatus documents, under the names 0.98.0 gave them: with
+  /// what Application API v2.97.0 added (the filter and nine fields of an instance;
+  /// `heldBack` of a status). Generated from operations/exec/Exec.graphql since 0.98.1.
+  /// ExecAppStatus is the bytes 0.98.0 wrote out here; ExecInstances differs from them in
+  /// white space only (the generator puts each argument on its own line).
   static constexpr std::string_view kExecInstancesDocument =
-      R"gql(query ExecInstances($appId: BigInt!, $heldBack: Boolean, $nodeType: String, $key: String) {
-  execInstances(appId: $appId, heldBack: $heldBack, nodeType: $nodeType, key: $key) {
-    instanceId
-    nodeType
-    key
-    kind
-    phase
-    host
-    epoch
-    sinceMs
-    heldBack
-    heldBackSince
-    startFailures
-    nextStartAt
-    erasuresWaiting
-    lastStartFuel
-    lastStartFuelLimit
-    lastSnapshotFuel
-    lastSnapshotBytes
-    fuelPerCall
-    orphaned
-  }
-})gql";
+      gen::exec::kExecInstancesIsolatedDocument;
   static constexpr std::string_view kExecAppStatusDocument =
-      R"gql(query ExecAppStatus($appId: BigInt!) {
-  execAppStatus(appId: $appId) {
-    ...ExecAppStatusFields
-    heldBack {
-      count
-      erasuresWaiting
-      instances {
-        instanceId
-        nodeType
-        key
-        reason
-        since
-        startFailures
-        nextStartAt
-      }
-    }
-  }
-}
-
-fragment ExecAppStatusFields on ExecAppStatus {
-  activeVersion
-  disabled
-  disabledTypes
-  budgetPaused
-  budgetPauseReason
-  maxInstances
-  maxReservedMb
-  instanceLimit
-  instances
-  reservedMb
-})gql";
+      gen::exec::kExecAppStatusIsolatedDocument;
   /// The app's versions, newest first (`execVersions`): `{ version, createdBy, createdAt,
   /// types, active, manifestJson }`. `manifestJson` is the deployed manifest (a type's spawn
   /// seed shown as `seed_bytes`; parse it with graphql::Json::parse), null when the version's

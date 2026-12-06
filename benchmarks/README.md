@@ -237,3 +237,21 @@ player's connection that was found: one more comparison that a player's connecti
 and a longer error case in `poll()`. Its cause inside CrowdyCPP is not identified here, as
 with the loss the 0.40.0 re-check recorded, which CrowdyCPP 0.95.0 recovered. It is
 reported to CrowdyCPP's owner.
+
+## Re-check, 0.44.1
+
+0.44.1 vendors CrowdyCPP 0.98.1, which moved one test of its receive path out of line (the
+length test for a refusal in `Connection::handleDatagram`; CrowdyCPP's own `bench_receive`
+has the numbers). Section 2 on the CKS builder on December 6, 2026, under CPython 3.14.8
+(free-threaded) and the system's OpenSSL 3.0.13, each build in its own environment, run in
+turn, with a load of 2 to 3 from other work:
+
+| | 0.44.0 (CrowdyCPP 0.98.0) | 0.44.1 (CrowdyCPP 0.98.1) |
+|---|---|---|
+| 2. notifications delivered to Python, three runs | 1.518, 1.519, 1.560 million/s | 1.626, 1.661, 1.659 million/s |
+| 2. mean batch | 21 to 23 events | 26 to 27 events |
+
+**Receiving is back where 0.43.0 had it**: 7% to 9% more than 0.44.0 on the same machine in
+the same minute, which is the difference 0.44.0's re-check found against 0.43.0. Nothing
+else under `replication/`, `session/` or `core/` changed between the two vendored trees, so
+no other section was run.

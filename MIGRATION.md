@@ -3,6 +3,18 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.44.1
+
+Nothing in your code changes: no call, argument, type, or default differs from 0.44.0, and it needs the
+platform releases 0.44.0 needs. 0.43.0 and 0.44.0 stayed on dev, so this is the first release after 0.42.1 on
+test and production: if you come from 0.42.1, read the 0.44.0 and 0.43.0 sections below, which all apply.
+
+- The vendored core is CrowdyCPP 0.98.1 and the pin is CrowdyJS 18.44.1. `schema.gql` is the Application
+  API's at v2.100.0 (0.44.0 carried v2.97.0's); the operations are the same documents.
+- Receiving is as fast as with 0.43.0 again (`benchmarks/README.md`, "Re-check, 0.44.1").
+- The seat-plan fields and the sign-in line's fields that Application API v2.98.0 to v2.100.0 added are in
+  the generated inputs and enums and have no wrapper yet: send your own document for them.
+
 ## 0.44.0
 
 Refusals that name their player and notices that a carried player changed, for a fleet session on realtime

@@ -490,6 +490,32 @@ whether its CrowdyCPP version can leave dev.
   the README's first `**vX.Y.Z` line and MIGRATION's first heading are 0.42.1's, above
   0.42.0's, which stay.
 
+## CrowdyCPP 0.98.1 (0.44.1)
+
+0.44.1 is 0.44.0 with CrowdyCPP 0.98.1 vendored and the pin at CrowdyJS 18.44.1. **0.43.0
+and 0.44.0 never left dev**, for the reason 0.40.0 and 0.42.0 did not: their CrowdyCPP
+(0.97.1 was never promoted, 0.98.0 could not be) had no tag on test or prod. The third
+time. Nothing in `src/crowdypy/` changed by hand.
+
+- **The pin moved because CrowdyJS's `schema.gql` had to be the one test and production
+  serve** (Application API v2.100.0, with the argument descriptions the API added on
+  December 6, 2026). 18.44.0 carried v2.97.0's. `schema.gql`, the generated inputs and
+  enums, and the player-host schemas' recorded commit are re-derived from 18.44.1; the
+  operations are the same 199 files.
+- **Eighteen root fields are classified, none wrapped** (`tools/parity/classifications.toml`):
+  the operator's seven, support's four, and seven a game server or a join page calls
+  (`playerSeats`, `seatPlans`, `redeemSeatCode`, `beginSeatCheckout`, `issueSeatCode`,
+  `releaseSeat`, `signInQueue`). The last seven are calls a Python game server makes: the
+  release that reads the sign-in line wraps `signInQueue`, CrowdyJS first, and its entry
+  goes then.
+- **Section 2 of the benchmark was run again** (`benchmarks/README.md`, "Re-check, 0.44.1"):
+  CrowdyCPP 0.98.1 moved one test of its receive path out of line, and receiving is 7% to
+  9% faster than 0.44.0, back where 0.43.0 had it. That closes the open finding of 0.44.0.
+- **CrowdyJS 18.44.1's credential rules are this SDK's of 0.44.0** (`_scrub.py`), narrowed
+  in one place: CrowdyJS refuses in a Bearer token only what `fetch` refuses, where
+  `token_problem` here refuses any white space. Nothing to port.
+- A patch release keeps the six version sites together, as 0.42.1 did.
+
 ## The player pass (0.43.0)
 
 The Minecraft mod team's MC-35: a hub can tell whether Crowded Kingdoms checked the player a game
