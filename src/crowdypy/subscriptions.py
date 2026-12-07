@@ -16,6 +16,13 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from crowdypy._no_redirect import (
+    REDIRECT_NOT_FOLLOWED,
+    no_redirect_connect,
+    socket_was_redirected,
+    upgrade_was_redirected,
+)
+from crowdypy._scrub import SOCKET_LOGGER, scrub_secret
 from crowdypy.errors import CrowdyGraphQLError, CrowdyRealtimeError
 
 if TYPE_CHECKING:
@@ -81,15 +88,35 @@ class GraphQLSubscriptions:
             cookie = self._lb_cookie_store.header_value() if self._lb_cookie_store else None
             if cookie:
                 headers["Cookie"] = cookie
+            redirected = False
+            ws: Any = None
             try:
-                ws = await connect(
-                    self.url, subprotocols=[_PROTOCOL], additional_headers=headers,  # type: ignore[list-item]
-                    open_timeout=self._open_timeout, max_size=None,
+                # No redirect is followed: the Bearer token goes out in the first message on
+                # the socket, and it goes only to the address the client was given. The
+                # library logs the frames it sends at DEBUG, that first message among them:
+                # it is given the SDK's logger, whose filter shows no frame's contents.
+                ws = await no_redirect_connect(connect)(
+                    self.url, subprotocols=[_PROTOCOL], additional_headers=headers,
+                    open_timeout=self._open_timeout, max_size=None, logger=SOCKET_LOGGER,
                 )  # fmt: skip
             except (InvalidHandshake, OSError, TimeoutError) as exc:
+                if not upgrade_was_redirected(exc):
+                    raise CrowdyRealtimeError(
+                        f"could not open {self.url}: {exc}", code="CONNECT_FAILED", retryable=True
+                    ) from exc
+                redirected = True
+            if redirected:
+                # Raised here, outside the handler: the library's error holds the answer's
+                # headers, which say where the redirect pointed, and is neither the cause
+                # nor the context of this one.
                 raise CrowdyRealtimeError(
-                    f"could not open {self.url}: {exc}", code="CONNECT_FAILED", retryable=True
-                ) from exc
+                    f"could not open {self.url}: {REDIRECT_NOT_FOLLOWED}", code="CONNECT_FAILED"
+                )
+            if socket_was_redirected(ws, self.url):
+                await ws.close()
+                raise CrowdyRealtimeError(
+                    f"could not open {self.url}: {REDIRECT_NOT_FOLLOWED}", code="CONNECT_FAILED"
+                )
             params: dict[str, str] = {}
             token = self._get_token()
             if token:
@@ -99,17 +126,28 @@ class GraphQLSubscriptions:
             await ws.send(
                 msgspec.json.encode({"type": "connection_init", "payload": params}).decode()
             )
+            ack: Any = None
+            unanswered = False
+            why: BaseException | None = None
             try:
                 ack = msgspec.json.decode(await asyncio.wait_for(ws.recv(), self._ack_timeout))
             except Exception as exc:
                 await ws.close()
+                unanswered = True
+                # A socket the server closed quotes the server's close reason: it is the
+                # cause only when its text does not hold the Bearer token.
+                said = f"{exc} {exc!r}"
+                why = exc if scrub_secret(said, token) == said else None
+            if unanswered:
                 raise CrowdyRealtimeError(
                     "no connection_ack from the server", code="CONNECT_FAILED", retryable=True
-                ) from exc
+                ) from why
             if ack.get("type") != "connection_ack":
                 await ws.close()
+                # The server's own words, without the Bearer token should they quote it.
                 raise CrowdyRealtimeError(
-                    f"the server refused the connection: {ack}", code="AUTH_REQUIRED"
+                    f"the server refused the connection: {scrub_secret(str(ack), token)}",
+                    code="AUTH_REQUIRED",
                 )
             self._ws = ws
             self._reader = asyncio.ensure_future(self._read(ws))

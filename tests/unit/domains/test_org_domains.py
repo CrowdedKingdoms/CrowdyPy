@@ -119,7 +119,7 @@ CROWDYJS_METHODS: dict[type[Domain], list[str]] = {
     ],
     PaymentsAPI: ["create", "mine", "capturePaypal", "mineConnection"],
     QuotasAPI: ["forOrg", "forApp", "effective", "set", "remove"],
-    UsageAPI: ["appGraphqlOperations", "appSummary", "playerPulse"],
+    UsageAPI: ["appGraphqlOperations", "appSummary", "playerPulse", "orgTokenOperations"],
     SharedEnvironmentAPI: [
         "plans",
         "freeAppQuota",
@@ -765,6 +765,51 @@ CASES: list[Case] = [
         "AppGraphqlOperations",
         {"orgId": "12", "appId": "42", "since": SINCE, "limit": 5},
         [],
+    ),
+    Case(
+        UsageAPI,
+        "app_graphql_operations",
+        (12, 42, "7d"),
+        "AppGraphqlOperations",
+        {"orgId": "12", "appId": "42", "since": "7d", "to": SINCE},
+        [{"operationName": "Me", "totalOps": "6", "calls": 3}],
+        {"to": SINCE},
+    ),
+    Case(
+        UsageAPI,
+        "org_token_operations",
+        (12, "1h"),
+        "OrgTokenOperations",
+        {"orgId": "12", "from": "1h"},
+        {"from": SINCE, "to": SINCE, "rows": [], "truncated": False},
+    ),
+    Case(
+        UsageAPI,
+        "org_token_operations",
+        ("12", SINCE),
+        "OrgTokenOperations",
+        {
+            "orgId": "12",
+            "from": SINCE,
+            "to": SINCE,
+            "orgTokenId": "9",
+            "appId": "42",
+            "perMinute": True,
+        },
+        {
+            "from": SINCE,
+            "to": SINCE,
+            "rows": [
+                {
+                    "operationName": "mintManagedPlayerToken",
+                    "minute": SINCE,
+                    "calls": "1946",
+                    "errors": "12",
+                }
+            ],
+            "truncated": True,
+        },
+        {"to": SINCE, "org_token_id": 9, "app_id": "42", "per_minute": True},
     ),
     Case(
         UsageAPI,

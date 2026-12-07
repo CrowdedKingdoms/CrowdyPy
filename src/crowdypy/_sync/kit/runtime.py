@@ -174,7 +174,12 @@ class KitRuntime:
                         self._budget.hold(retry_wait_ms(exc.retry_after_ms or 1000) / 1000)
                         attempt += 1
                         continue
-                    if exc.status in _DID_NOT_RUN or (action_id and exc.status in _UNKNOWN):
+                    # A hub whose own start failed is held back: the call did not run, and
+                    # sending it again within the hold starts nothing. The caller is told at
+                    # once.
+                    if exc.status in _DID_NOT_RUN or (
+                        action_id and exc.status in _UNKNOWN and not exc.start_failed
+                    ):
                         time.sleep(
                             min(2.0, 0.2 * 2**attempt) * (0.5 + random.random() / 2)
                         )

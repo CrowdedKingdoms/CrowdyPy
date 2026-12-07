@@ -26,7 +26,9 @@ import msgspec
 
 from crowdypy._generated import inputs
 from crowdypy._generated import operations as ops
+from crowdypy._schema_floor import refused_only_for_unknown_field, without_field
 from crowdypy._sync.domains._base import Domain, omit_none
+from crowdypy.errors import CrowdyGraphQLError, CrowdyHttpError
 from crowdypy.utils import bigint
 from crowdypy.domains.voxels import VoxelUpdatesDeletion  # one class in both clients
 
@@ -36,10 +38,27 @@ __all__ = ["VOXEL_UPDATES_DELETE_MAX_CALLS", "VoxelUpdatesDeletion", "VoxelsAPI"
 #: it is given its own ``max_calls``.
 VOXEL_UPDATES_DELETE_MAX_CALLS = 40
 
+#: ``listVoxelUpdatesByDistance`` as an Application API before v2.97.0 takes it: the same
+#: operation, name and variables, without ``completeThrough``.
+_LIST_BY_DISTANCE_BEFORE_COMPLETE_THROUGH = without_field(
+    ops.LIST_VOXEL_UPDATES_BY_DISTANCE, "listVoxelUpdatesByDistance", "completeThrough"
+)
+
 
 
 
 class VoxelsAPI(Domain):
+    #: False once an Application API refused ``completeThrough`` as a field it does not have
+    #: (one before v2.97.0): from then on this client asks without it, for its lifetime.
+    _complete_through_served = True
+
+    @property
+    def complete_through_served(self) -> bool:
+        """Whether :meth:`list_by_distance` answers ``completeThrough`` here. True until an
+        Application API refused the field as one it does not have (one before v2.97.0);
+        false from then on, for this client's lifetime."""
+        return self._complete_through_served
+
     def list(
         self, input: inputs.ListVoxelsInput | Mapping[str, Any]
     ) -> builtins.list[dict[str, Any]]:
@@ -66,20 +85,53 @@ class VoxelsAPI(Domain):
         never stored; for a box ``centerCoordinate`` is its middle chunk. ``BAD_USER_INPUT`` for
         a ``maxDistance`` outside 1-8 or a box over 4,913 chunks. Read-only.
 
-        **Keeping a region current with ``since``.** Pass the newest ``createdAt`` you have
-        read, less a few seconds. An edit's ``createdAt`` is the time it was taken, and it
-        becomes readable a moment later, so a read from exactly the newest time can miss an
-        edit taken just before it and stored just after. Reading the overlap again returns
-        edits you already hold. A read with ``since`` reports a new edit, an edit written
-        again and a reverted edit (:meth:`rollback` stamps the revert with its own time). It
-        cannot report an edit that is no longer there: edits a whole-chunk write replaced
-        (the chunk's own time moves, so read ``chunks.by_distance`` with its ``since``) and
-        edits :meth:`delete` removed (read the region again after a delete).
+        **Keeping a region current with ``since`` (0.44.0, Application API v2.97.0).** Read
+        the region once without ``since``. From then on pass the ``completeThrough`` of the
+        last read as ``since``, and add no margin of your own. ``completeThrough`` is the
+        time before which every edit of the region was readable when the read began: no
+        more edits will appear dated at or before it. The next read returns again the edits
+        dated at or after it, which you already hold. For a read of several pages, send
+        every page with the same ``since`` and keep the FIRST page's ``completeThrough``.
+        It moves on while nobody edits, so a read of an unchanged region returns nothing.
+
+        **``completeThrough`` does not say that every edit players saw before it is
+        stored.** An edit made over the realtime path can be stored with a date up to 30
+        seconds later than the moment players saw it. It is then read under that later
+        date, once, by a reader that keeps this mark.
+
+        **Against an Application API before v2.97.0 ``completeThrough`` is ``None``, never
+        absent, and the read works as it did.** The first read asks for the field; an older
+        API refuses a field it does not have, and this client then asks again without it,
+        once, and asks without it for the rest of its lifetime
+        (:attr:`complete_through_served`). There, pass the newest ``createdAt`` you have
+        read, less a few seconds: an edit's ``createdAt`` is taken before the edit becomes
+        readable, so a read from exactly the newest time can miss an edit dated just before
+        it and stored just after.
+
+        A read with ``since`` reports a new edit, an edit written again and a reverted edit
+        (:meth:`rollback` stamps the revert with its own time). It cannot report an edit
+        that is no longer there: edits a whole-chunk write replaced (the chunk's own time
+        moves, so read ``chunks.by_distance`` with its ``since``) and edits :meth:`delete`
+        removed (read the region again after a delete). Pages are cut over the chunks that
+        hold edits, so read the region again after such a removal that happened while its
+        pages were read.
         """
-        result: dict[str, Any] = self._request(
-            ops.LIST_VOXEL_UPDATES_BY_DISTANCE, {"input": input}
-        )
-        return result
+        result: dict[str, Any]
+        if self._complete_through_served:
+            try:
+                result = self._request(ops.LIST_VOXEL_UPDATES_BY_DISTANCE, {"input": input})
+            except (CrowdyGraphQLError, CrowdyHttpError) as error:
+                # Only the one refusal that says this API has no such field. Anything else
+                # is the caller's to see: the read is not sent twice for it.
+                if not refused_only_for_unknown_field(
+                    error, "VoxelUpdatesByDistanceResponse", "completeThrough"
+                ):
+                    raise
+                self._complete_through_served = False
+            else:
+                return result
+        result = self._request(_LIST_BY_DISTANCE_BEFORE_COMPLETE_THROUGH, {"input": input})
+        return {**result, "completeThrough": None}
 
     def update(self, input: inputs.UpdateVoxelInput | Mapping[str, Any]) -> dict[str, Any]:
         """Record (upsert) one voxel edit; a background job folds it into the chunk's grid.
@@ -88,6 +140,11 @@ class VoxelsAPI(Domain):
         app access and ``update_voxel_data`` (on a covering grid too, where grids cover the
         chunk), and is refused while the app's wilderness is closed for a chunk only its world
         grid covers (``SCOPE_MISSING`` / ``FORBIDDEN``).
+
+        An edit that cannot be recorded in time is refused ``PLATFORM_BUSY`` and nothing is
+        written (Application API v2.97.0): :func:`crowdypy.errors.platform_busy_of` reads
+        it, with the wait the API names. Send the edit again after that wait: the SDK does
+        not send a write again by itself.
         """
         result: dict[str, Any] = self._request(ops.UPDATE_VOXEL, {"input": input})
         return result
@@ -162,6 +219,10 @@ class VoxelsAPI(Domain):
         field of the input (``idempotencyKey``): the same key with identical input replays
         the first result, with different input it is ``IDEMPOTENCY_CONFLICT``; keys expire
         after 24 hours.
+
+        A rollback too large to be recorded in time is refused ``PLATFORM_BUSY`` and changes
+        nothing (Application API v2.97.0; :func:`crowdypy.errors.platform_busy_of`): roll
+        back a shorter window.
         """
         result: builtins.list[dict[str, Any]] = self._request(
             ops.ROLLBACK_VOXEL_UPDATES, {"input": input}
@@ -171,18 +232,24 @@ class VoxelsAPI(Domain):
     def count(
         self, selection: inputs.VoxelUpdateSelectionInput | Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Count an app's recorded voxel edits and the chunks that hold them
-        (``voxelUpdateCount``; 0.42.0, Application API v2.95.0): every edit of the app, or
-        those in a box of chunks, those made in a time window, or both. One edit is counted
-        for each voxel position that holds one. Use it to see how much a world's edit log
-        holds before you read it or remove from it. Read-only. Needs ``manage_apps`` on the
-        app: call it with an app token of an account that holds it, as :meth:`rollback`.
+        """Count an app's recorded voxel edits and the chunks that hold them, and answer how
+        recent the newest is (``voxelUpdateCount``; 0.42.0): every edit of the app, or those
+        in a box of chunks, those made in a time window, or both. One edit is counted for
+        each voxel position that holds one. Use it to see how much a world's edit log
+        holds, and how recent it is, before you read it or remove from it. Read-only. Needs
+        ``manage_apps`` on the app: call it with an app token of an account that holds it,
+        as :meth:`rollback`.
+
+        **From 0.44.0 it needs Application API v2.97.0** (v2.95.0 before): it selects
+        ``newestCreatedAt``, which an earlier API refuses (HTTP 400).
 
         ``selection`` is ``appId``, an optional box (``lowChunk`` and ``highChunk``, both
         inclusive, of any size) and an optional time window (``from``, ``to``, both
         inclusive, on each edit's ``createdAt``). An edit carries the time of its last write:
         a position edited twice has the later time, and a reverted edit the time of the
-        rollback. The answer is ``edits`` (a BigInt as a decimal string) and ``chunks``.
+        rollback. The answer is ``edits`` (a BigInt as a decimal string), ``chunks``, and
+        ``newestCreatedAt``: the newest ``createdAt`` among those edits, or ``None`` when
+        none match.
         """
         result: dict[str, Any] = self._request(ops.VOXEL_UPDATE_COUNT, {"input": selection})
         return result

@@ -1,6 +1,7 @@
 """Fleet sessions: one realtime session an organization's game server opens for itself, in
-which it carries the players who are on it (realtime servers v0.50.3; the refused-keepalive report is
-for v0.51.0).
+which it carries the players who are on it (realtime servers v0.50.3; the refused-heartbeat
+report is for v0.51.0; refusals that name their player and notices that something about a
+carried player changed are for v0.52.0).
 
 **A fleet session runs on a server your organization runs.** The organization's org token
 opens it (``client.fleet_sessions``), and its fleet token signs for every player the session
@@ -16,6 +17,8 @@ A game on a player's device uses ``client.udp`` with that player's own app token
             "actor_update": lambda n, players: world.apply(n),  # state: once for the session
             "text": lambda n, players: chat.deliver(players, n),  # only these players
             "released": lambda r: roster.remove(r.player_game_token_id),
+            "send_refused": on_refused,  # which player a refused send was for
+            "player_changed": on_changed,  # read that player again, with their token
         },
     )
     await fleet.connect()
@@ -26,6 +29,12 @@ A game on a player's device uses ``client.udp`` with that player's own app token
 
     if fleet.refresh_due():  # in your loop
         fleet.apply_refresh(await api.fleet_sessions.refresh(fleet.refresh_input()))
+
+From realtime servers v0.52.0 the session is also sent, because it asks for both by default
+(``named_refusals`` and ``player_notices``): every refusal with the carried player its send
+was for, which the ``send_refused`` handler reports whatever the session's send rate, and a
+notice when something about a carried player changed, which the ``player_changed`` handler
+reports. An earlier server ignores the two requests and nothing changes.
 
 The session is CrowdyCPP's ``replication::FleetSession``, bound as a player's connection is:
 its network thread receives, verifies every frame with the fleet token and queues events, and
@@ -91,6 +100,7 @@ from crowdypy.wire import (
     DecayRate,
     ErrorCode,
     FleetCarryStatus,
+    FleetPlayerChange,
     MessageType,
 )
 
@@ -98,6 +108,7 @@ __all__ = [
     "CARRY_RESULT",
     "HANDLER_NAMES",
     "MIN_SILENCE_TIMEOUT_MS",
+    "PLAYER_CHANGED",
     "RELEASED",
     "SEND_REFUSED",
     "SESSION_RELEASED",
@@ -110,6 +121,9 @@ __all__ = [
     "FleetCarryResult",
     "FleetNotCarriedError",
     "FleetPlayer",
+    "FleetPlayerChange",
+    "FleetPlayerChanged",
+    "FleetPlayerChangedWhat",
     "FleetPlayerToken",
     "FleetReleased",
     "FleetSendRefused",
@@ -129,6 +143,15 @@ SESSION_RELEASED: Final[int] = _r.FLEET_SESSION_RELEASED_ROW
 #: The row type of a verified refusal the session could name a player for. The wire never
 #: carries 254.
 SEND_REFUSED: Final[int] = _r.FLEET_SEND_REFUSED_ROW
+#: The row type of a notice that something about a carried player changed (the wire's
+#: FLEET_PLAYER_CHANGED, 61; realtime servers v0.52.0).
+PLAYER_CHANGED: Final[int] = _r.FLEET_PLAYER_CHANGED_ROW
+
+_REFUSED_NAMED: Final[int] = _r.FLEET_REFUSED_NAMED
+_REFUSED_CARRIED: Final[int] = _r.FLEET_REFUSED_CARRIED
+_REFUSED_HEARTBEAT: Final[int] = _r.FLEET_REFUSED_HEARTBEAT
+_REFUSED_HAS_TYPE: Final[int] = _r.FLEET_REFUSED_HAS_TYPE
+_REFUSED_TYPE_SHIFT: Final[int] = _r.FLEET_REFUSED_TYPE_SHIFT
 
 _CARRY_TIMED_OUT: Final[int] = _r.FLEET_CARRY_TIMED_OUT
 _CARRY_TABLE_FULL: Final[int] = _r.FLEET_CARRY_TABLE_FULL
@@ -160,6 +183,7 @@ HANDLER_NAMES: Final = frozenset(
         "carry_result",
         "released",
         "send_refused",
+        "player_changed",
         "session_released",
         "move_ordered",
         "error",
@@ -235,6 +259,15 @@ class FleetPlayerToken(NamedTuple):
             f"replaces={self.replaces!r}, token=<redacted>)"
         )
 
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        # A pretty printer that reads a value's fields (rich, in a log or a traceback that
+        # shows locals) is given the same: no token.
+        return [
+            ("game_token_id", self.game_token_id),
+            ("replaces", self.replaces),
+            ("token", "<redacted>"),
+        ]
+
 
 @dataclass(frozen=True, slots=True)
 class FleetCarryResult:
@@ -269,21 +302,135 @@ class FleetReleased:
 
 @dataclass(frozen=True, slots=True)
 class FleetSendRefused:
-    """A verified refusal of one send for a carried player, when the sequence number it echoes
-    can only be that player's: no send for another player used the same number in the last 3
-    seconds. The session changes no carry on it."""
+    """A verified refusal of one send for a carried player (the ``send_refused`` handler).
 
+    **How the session knows the player.** From realtime servers v0.52.0 a refusal names the
+    player it is for (``named`` true; the ``named_refusals`` option, on by default), so
+    every verified refusal of a player's send is reported, whatever the session's send
+    rate. From an earlier server a refusal is three bytes and names nobody: it is reported
+    only when the sequence number it echoes can only be one player's, because no send for
+    another player used the same number in the last 3 seconds (``named`` false).
+
+    The session changes no carry on a refusal, because most reasons are not about the carry:
+
+    - ``TOKEN_EXPIRED``: the send landed just before the player's own token expired. Refresh
+      the player's token and carry the player again with ``replaces``.
+    - ``UNAUTHORIZED``, one of: the realtime server does not count the player as carried by
+      this session (released, idle, sign-in ended, carried by another session, whose
+      FLEET_RELEASED can be lost); a permission is missing (access, voice, video, text,
+      direct message, voxel write); the place's permissions were still loading; the actor
+      is another player's; a communication rule refused it; the player's access to the app
+      is suspended or ended. ``carried`` says what this session's own table held.
+    - ``APP_PAUSED``: the app is paused; nothing the player did.
+    - ``INVALID_REQUEST``, ``INVALID_APP_ID``, ``USER_NOT_AUTHENTICATED``: the message
+      itself.
+
+    **Carrying again on every ``UNAUTHORIZED`` loops** in two cases where carrying again
+    changes nothing: an update under another player's actor, and a place where the player
+    has no ``access``. Carry a player again at most once every few seconds.
+
+    A send past the player's rate budget is dropped without a refusal, so it never comes
+    here.
+    """
+
+    #: The game token id the refused message named in its tail: the player's.
     player_game_token_id: int
-    #: The player's user id when the session still holds the player; ``None`` otherwise.
+    #: The player's user id when the session's table holds the player and knows it; ``None``
+    #: otherwise.
     user_id: int | None
     #: The sequence number the send returned.
     sequence: int
     code: ErrorCode | int
+    #: True when the refusal itself named the player (0.44.0, realtime servers v0.52.0).
+    #: False when the session worked the player out from the sequence number of a
+    #: three-byte refusal, as through 0.43.0.
+    named: bool = False
+    #: Whether this session counted the player as carried when the refusal arrived
+    #: (0.44.0). False for a player the session released, or was told was released, after
+    #: the send left, and for one whose carry on another realtime server still waits for
+    #: its answer.
+    carried: bool = False
+    #: True when the refused message was a heartbeat (0.44.0): every message the session
+    #: sent for the player under that sequence number in the last 3 seconds was one. A
+    #: heartbeat refused ``UNAUTHORIZED`` for a player the session holds is reported by
+    #: ``not_present`` and does not come here, unless those heartbeats were for more than
+    #: one actor or place and nothing says which was refused.
+    heartbeat: bool = False
+    #: What kind of message was refused, when the session can tell (0.44.0): every message
+    #: it sent for the player under that sequence number in the last 3 seconds had this
+    #: type (``MessageType.ACTOR_UPDATE_REQUEST`` for a pose, ``VOXEL_UPDATE_REQUEST`` for
+    #: an edit, and so on). ``None`` when they differed, or when the session holds no record
+    #: of the send any more (``send_records_dropped`` in :meth:`AsyncFleetSession.stats`).
+    message_type: MessageType | int | None = None
 
     @property
     def player_token_expired(self) -> bool:
         """The player's own token expired: refresh it and carry again with ``replaces``."""
         return self.code == ErrorCode.TOKEN_EXPIRED
+
+    @property
+    def unauthorized(self) -> bool:
+        """``UNAUTHORIZED``: see the list above. For a player's own pose
+        (:attr:`actor_update`) it is the sign that the realtime server no longer counts the
+        player as carried here."""
+        return self.code == ErrorCode.UNAUTHORIZED
+
+    @property
+    def actor_update(self) -> bool:
+        """The refused message was a player's actor update, as far as the session can tell."""
+        return self.message_type == MessageType.ACTOR_UPDATE_REQUEST
+
+
+@dataclass(frozen=True, slots=True)
+class FleetPlayerChangedWhat:
+    """What a :class:`FleetPlayerChanged` notice says changed. Several may be set, and some
+    come together: for a change of contacts, blocks or communication settings the realtime
+    servers are told that one of them changed and not which, so ``contacts`` and ``comm``
+    are both set. Read what every set flag names
+    (``client.fleet_sessions.read_player`` takes this object as it is)."""
+
+    #: The player's teams and channels: memberships and roles.
+    groups: bool
+    #: The player's contacts and blocks.
+    contacts: bool
+    #: The player's communication settings.
+    comm: bool
+    #: The player's app state.
+    app_state: bool
+    #: The byte as it was sent, with the bits this build does not know.
+    raw: int
+
+    @property
+    def flags(self) -> FleetPlayerChange:
+        """The same as :class:`crowdypy.wire.FleetPlayerChange` flags; unknown bits are
+        kept."""
+        return FleetPlayerChange(self.raw)
+
+    @classmethod
+    def of(cls, raw: int) -> FleetPlayerChangedWhat:
+        """The flags of a ``what`` byte."""
+        return cls(
+            bool(raw & FleetPlayerChange.GROUPS),
+            bool(raw & FleetPlayerChange.CONTACTS),
+            bool(raw & FleetPlayerChange.COMM),
+            bool(raw & FleetPlayerChange.APP_STATE),
+            raw,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class FleetPlayerChanged:
+    """Something about a carried player changed (the ``player_changed`` handler; 0.44.0,
+    realtime servers v0.52.0). The notice says what kind of thing changed. It does not say
+    who changed it or what the new value is: read what the flags name again from the
+    Application API, with the player's token (``client.fleet_sessions.read_player``)."""
+
+    #: The id this session holds the player under now.
+    player_game_token_id: int
+    #: The player's user id when the session knows it from the carry's answer; ``None``
+    #: otherwise.
+    user_id: int | None
+    what: FleetPlayerChangedWhat
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +511,15 @@ def _user(user_id: int) -> int | None:
     return user_id or None
 
 
+def _enum(kind: Any, value: int) -> Any:
+    """``value`` as a member of ``kind``, or the number itself when ``kind`` has no such
+    member."""
+    try:
+        return kind(value)
+    except ValueError:
+        return value
+
+
 class _Grant(NamedTuple):
     token: str
     game_token_id: int
@@ -371,6 +527,21 @@ class _Grant(NamedTuple):
     expires_at_ms: int
     max_players: int | None
     server: Assignment
+
+    def __repr__(self) -> str:
+        # A local of the constructor: a traceback that shows locals must not show the token.
+        return (
+            f"_Grant(game_token_id={self.game_token_id!r}, app_id={self.app_id!r}, "
+            f"server={self.server!r}, token=<redacted>)"
+        )
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return [
+            ("game_token_id", self.game_token_id),
+            ("app_id", self.app_id),
+            ("server", self.server),
+            ("token", "<redacted>"),
+        ]
 
 
 def _grant(session: FleetSessionAnswer | Mapping[str, Any]) -> _Grant:
@@ -457,7 +628,8 @@ class FleetBatch:
     may receive it, and 0 when it arrived plain, once for the session.
 
     The session's own events are rows too, by type: :data:`CARRY_RESULT`, :data:`RELEASED`,
-    :data:`SESSION_RELEASED`, :data:`SEND_REFUSED`, ``MessageType.GENERIC_ERROR``,
+    :data:`SESSION_RELEASED`, :data:`SEND_REFUSED`, :data:`PLAYER_CHANGED`,
+    ``MessageType.GENERIC_ERROR``,
     :data:`crowdypy.replication.NOT_PRESENT`, :data:`crowdypy.replication.NOT_PRESENT_ENDED`
     and :data:`crowdypy.replication.STATUS`. Iterating yields ``(notification, players)``
     pairs.
@@ -520,6 +692,8 @@ class _FleetCore:
         handlers: Mapping[str, Callable[..., Any]] | None = None,
         fleet_own_state: bool = False,
         own_media_echo: bool = False,
+        named_refusals: bool = True,
+        player_notices: bool = True,
         carry_retry_ms: int = 250,
         carry_timeout_ms: int = 5_000,
         max_carries_per_second: int = 50,
@@ -545,6 +719,8 @@ class _FleetCore:
                 grant.server.client_port,
                 fleet_own_state=bool(fleet_own_state),
                 own_media_echo=bool(own_media_echo),
+                named_refusals=bool(named_refusals),
+                player_notices=bool(player_notices),
                 carry_resend_ms=max(1, int(carry_retry_ms)),
                 carry_timeout_ms=max(1, int(carry_timeout_ms)),
                 # The realtime servers drop a session's carries past 64 a second unanswered.
@@ -646,27 +822,59 @@ class _FleetCore:
 
         The session's own:
 
-        - ``generic_error(notification, verified)``: the server refused one send, by its
-          sequence number. ``verified`` is true for a refusal that arrived inside a bundle the
-          session verified with the fleet token, which is how realtime servers from v0.50.3
-          send them. A refusal that arrived alone is 3 bytes with no room for a signature:
-          treat it as a hint. The session changes nothing on a refusal.
-          ``notification.keepalive`` is true when the frame answers a carried player's
-          keepalive (:meth:`send_heartbeat`).
-        - ``send_refused(refused)``: a verified refusal the session could name a player for
-          (:class:`FleetSendRefused`), after ``generic_error`` for the same frame.
-        - ``not_present(report)``: a carried player's keepalive was refused ``UNAUTHORIZED``,
-          in a frame that verified: that player's actor is not present where the keepalive
+        - ``generic_error(notification, verified)``: the server refused one send: every
+          error frame the session is sent, with its sequence number. ``verified`` is true
+          for a refusal that arrived inside a bundle the session verified with the fleet
+          token, which is how realtime servers from v0.50.3 send them. A refusal that
+          arrived alone has no room for a signature: treat it as a hint. The session changes
+          nothing on a refusal. ``notification.keepalive`` is true when the frame answers a
+          carried player's heartbeat (:meth:`send_heartbeat`).
+
+          From realtime servers v0.52.0 the session is sent every refusal in 11 bytes
+          (``named_refusals``), and one that verified says what the refused message was
+          sent for: ``notification.named`` is true, and ``notification.player_game_token_id``
+          is the carried player, or ``None`` for a message of the session's own
+          (``notification.names_player``, ``notification.sessions_own``). **A refusal that
+          did not verify never names a player:** ``named`` is false, exactly as for a
+          three-byte refusal with the same sequence number and code. A handler written for
+          0.43.0 keeps working: it receives every refusal it received before, with the same
+          sequence, code and ``verified``.
+        - ``send_refused(refused)``: a verified refusal of a send for a carried player
+          (:class:`FleetSendRefused`), after ``generic_error`` for the same frame. From
+          realtime servers v0.52.0 it is called for every refusal that names a player, for
+          every code, whatever the session's send rate, and also for a player the table no
+          longer holds (``carried`` false, ``user_id`` ``None``). From an earlier server,
+          and in the moment before the session's capabilities have arrived on a new
+          assignment, it is called only when the sequence number a three-byte refusal echoes
+          can only be one player's. Not called for a refusal that did not verify, for a
+          refusal of the session's own message, or for a heartbeat refused ``UNAUTHORIZED``
+          for a player the session holds, which ``not_present`` reports once. Keep it
+          cheap: on v0.52.0 it runs for every refused send.
+        - ``player_changed(change)``: something about a player this session carries
+          changed, in a frame that verified (:class:`FleetPlayerChanged`; realtime servers
+          v0.52.0, ``player_notices``). The session reads nothing again by itself: read what
+          ``change.what`` names with the player's token
+          (``client.fleet_sessions.read_player``). At most one a second for a player; the
+          same change can be told twice; and a notice can be lost, so keep
+          ``client.fleet_sessions.player_changes`` as the backstop behind it. A notice for
+          a player the session's table does not hold is counted
+          (``player_notices_ignored``) and not delivered. A notice is not a release.
+        - ``not_present(report)``: a carried player's heartbeat was refused ``UNAUTHORIZED``,
+          in a frame that verified: that player's actor is not present where the heartbeat
           named (:class:`ActorNotPresent`, with ``player_game_token_id``; for realtime
           servers v0.51.0). It is what a player with no ``access`` at a place looks like:
-          every keepalive there is refused, every few seconds. Called once for each player,
+          every heartbeat there is refused, every few seconds. Called once for each player,
           actor and place, after ``generic_error`` for the same frame, and in place of
-          ``send_refused``, which a keepalive's ``UNAUTHORIZED`` never reaches. Keep sending
-          the player's keepalives at the same rate: the session carries the player as
-          before, and access granted later admits the next keepalive within about 6 seconds.
+          ``send_refused``, which a heartbeat's ``UNAUTHORIZED`` never reaches. Keep sending
+          the player's heartbeats at the same rate: the session carries the player as
+          before, and access granted later admits the next heartbeat within about 6 seconds.
+          A refusal in its named form (realtime servers v0.52.0) says which player it is
+          for, so the report is then made on a busy session too. It cannot say why the
+          heartbeat was refused: the player has no access at the place, or the realtime
+          server no longer counts the player as carried by this session.
         - ``not_present_ended(report, end)``: that report ended (:class:`NotPresentEnd`): a
-          keepalive there was accepted (no refusal for 3 seconds), the player's next
-          keepalive or update named another chunk, or the keepalives stopped. Once for each
+          heartbeat there was accepted (no refusal for 3 seconds), the player's next
+          heartbeat or update named another chunk, or the heartbeats stopped. Once for each
           report.
         - ``carry_result(result)``: every carry the server answered or that timed out,
           including the carries made again after the session moved.
@@ -687,11 +895,25 @@ class _FleetCore:
         """CrowdyCPP's cumulative counters for the session's socket, and the session's own:
         ``hmac_failures``, ``malformed``, ``unsigned_notifications`` and ``wrong_app`` (frames
         dropped before any handler), ``no_live_token_retries``, ``replaced_id_frames``,
-        ``session_releases``, ``send_refusals_named``, ``carries_refused_table_full`` (carries
-        for a new player that ended ``TABLE_FULL``), ``keepalives_refused`` (every keepalive
-        answered ``UNAUTHORIZED``), ``not_present_reports`` (the reports made of them, one for
-        each player, actor and place), and messages by type (``messages_sent_by_type[49]``
-        and ``[50]`` count carries and releases)."""
+        ``session_releases``, ``carries_refused_table_full`` (carries for a new player that
+        ended ``TABLE_FULL``), ``keepalives_refused`` (every heartbeat answered
+        ``UNAUTHORIZED``), ``not_present_reports`` (the reports made of them, one for each
+        player, actor and place), and messages by type (``messages_sent_by_type[49]`` and
+        ``[50]`` count carries and releases).
+
+        For realtime servers v0.52.0 (0.44.0): ``named_refusals_received`` (refusals in the
+        11-byte form, verified or not), ``send_refusals_named`` (calls of ``send_refused``:
+        verified refusals the session could name a player for, the three-byte ones
+        included), ``send_refusals_not_carried`` (of those, the ones that named a player
+        the table did not hold), ``own_sends_refused`` (verified named refusals of a message
+        the session sent under its own id), ``player_notices_received`` (notices that
+        verified), ``player_notices_ignored`` (of those, the ones for a player the table
+        did not hold: not delivered) and ``send_records_dropped``. The session keeps a
+        record of each send for 3 seconds, to match a named refusal to it, and never more
+        for one sequence number than a session whose players all send at the platform's
+        message budget can reach; past that the oldest record goes and is counted there.
+        Anything but 0 means sends past that budget. A refusal of a send whose record was
+        dropped still names its player; it is then not known to be a heartbeat's."""
         result: dict[str, Any] = self._native.stats()
         return result
 
@@ -783,6 +1005,32 @@ class _FleetCore:
         deliveries."""
         self._native.set_own_media_echo(bool(on))
 
+    def set_named_refusals(self, on: bool) -> None:
+        """Start or stop asking for refusals that name their player (0.44.0, realtime
+        servers v0.52.0). Advertised at once when connected and it changed; the starting
+        value is the ``named_refusals`` option, on by default. The session reads both forms
+        of a refusal either way. The change has no answer: until the realtime server has
+        taken the new capabilities (``bound_control_acks`` in :meth:`stats` moves), a
+        refusal has the old form."""
+        self._native.set_named_refusals(bool(on))
+
+    @property
+    def named_refusals(self) -> bool:
+        """Whether the session asks for refusals that name their player."""
+        return bool(self._native.named_refusals)
+
+    def set_player_notices(self, on: bool) -> None:
+        """Start or stop asking to be told when something about a carried player changed
+        (0.44.0, realtime servers v0.52.0). Advertised at once when connected and it
+        changed; the starting value is the ``player_notices`` option, on by default."""
+        self._native.set_player_notices(bool(on))
+
+    @property
+    def player_notices(self) -> bool:
+        """Whether the session asks to be told when something about a carried player
+        changed."""
+        return bool(self._native.player_notices)
+
     # ----- carrying
 
     def _start_carry(self, player: Any, waiter: Callable[[FleetCarryResult], None]) -> int:
@@ -826,7 +1074,12 @@ class _FleetCore:
         answer; if it is lost, the carry stays on the platform until another session carries
         the player, their sign-in ends, or they idle out. Returns whether the message left
         (false while the session is not connected; the player is out of the table either
-        way)."""
+        way).
+
+        The id is sent as it is given. A release that names no player (an id of 0) is one
+        the realtime server refuses ``INVALID_REQUEST`` as the session's own message
+        (``notification.sessions_own`` in ``generic_error``): pass the game token id the
+        player was carried under."""
         player = _id(player_game_token_id, "the player gameTokenId")
         try:
             left = bool(self._native.release(player))
@@ -1066,11 +1319,11 @@ class _FleetCore:
         return result
 
     def send_heartbeat(self, player: int | str, chunk: Sequence[int], uuid: str | bytes) -> int:
-        """Idle keep-alive for one of a carried player's actors. Send it every 2 seconds or so
+        """Idle heartbeat for one of a carried player's actors. Send it every 2 seconds or so
         while the actor is idle, so its presence never lapses: the session sends none by
         itself. A heartbeat is not gameplay input and does not move the player's idle clock.
 
-        From realtime servers v0.51.0 a keepalive is accepted only where the player's actor
+        From realtime servers v0.51.0 a heartbeat is accepted only where the player's actor
         update would be. Where the player has no ``access`` each one is answered
         ``UNAUTHORIZED``, and the session reports that once (the ``not_present`` handler,
         :meth:`not_present`). Keep sending at the same rate."""
@@ -1156,7 +1409,7 @@ class _FleetCore:
         )
 
     def send_session_heartbeat(self) -> int:
-        """A keep-alive of the session itself: no actor, under the session's own game token
+        """A heartbeat of the session itself: no actor, under the session's own game token
         id. The capabilities already go out every ``capabilities_interval_ms``; this is for a
         server that wants one sooner."""
         try:
@@ -1213,14 +1466,27 @@ class _FleetCore:
             elif kind == SESSION_RELEASED:
                 self._call("session_released", event.extras[1])
             elif kind == SEND_REFUSED:
-                player, user_id, code, _ = event.extras
-                try:
-                    named: ErrorCode | int = ErrorCode(code)
-                except ValueError:
-                    named = code
+                player, user_id, code, known = event.extras
                 self._call(
                     "send_refused",
-                    FleetSendRefused(player, _user(user_id), event.sequence, named),
+                    FleetSendRefused(
+                        player,
+                        _user(user_id),
+                        event.sequence,
+                        _enum(ErrorCode, code),
+                        bool(known & _REFUSED_NAMED),
+                        bool(known & _REFUSED_CARRIED),
+                        bool(known & _REFUSED_HEARTBEAT),
+                        _enum(MessageType, (known >> _REFUSED_TYPE_SHIFT) & 0xFF)
+                        if known & _REFUSED_HAS_TYPE
+                        else None,
+                    ),
+                )
+            elif kind == PLAYER_CHANGED:
+                player, user_id, raw, _ = event.extras
+                self._call(
+                    "player_changed",
+                    FleetPlayerChanged(player, _user(user_id), FleetPlayerChangedWhat.of(raw)),
                 )
             elif kind == MessageType.GENERIC_ERROR:
                 self._call("generic_error", event, bool(event.extras[1]))
@@ -1293,6 +1559,8 @@ class AsyncFleetSession(_FleetCore):
     waiting carries and hands each batch to :meth:`batches` consumers.
 
     Options: ``handlers`` (:meth:`set_handlers`), ``fleet_own_state``, ``own_media_echo``,
+    ``named_refusals`` and ``player_notices`` (both true unless switched off; realtime servers
+    v0.52.0, and an earlier server ignores them),
     ``carry_retry_ms`` (250), ``carry_timeout_ms`` (5,000), ``max_carries_per_second`` (50, at
     most 63), ``capabilities_interval_ms`` (15,000, and never more than a third of the silence
     timeout), ``silence_timeout_ms`` (45,000; 0 switches it off, and a shorter one is raised to

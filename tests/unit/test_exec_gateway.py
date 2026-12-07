@@ -14,7 +14,12 @@ import msgspec
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
-from crowdypy.domains.exec import CrowdyExecError, ExecEndpoint
+from crowdypy.domains.exec import (
+    EXEC_PASS_INVALID,
+    EXEC_PASS_REQUIRED,
+    CrowdyExecError,
+    ExecEndpoint,
+)
 from crowdypy.errors import ApiFailure, CrowdyGraphQLError, api_failure_of
 from crowdypy.exec_gateway import (
     AsyncExecConnection,
@@ -26,6 +31,8 @@ from crowdypy.exec_gateway import (
     ExecPush,
     ExecReply,
     ExecSubscribe,
+    ExecVouch,
+    ExecVouchReply,
     decode_exec_frame,
     encode_exec_frame,
     exec_player_id,
@@ -38,8 +45,12 @@ FIXTURE = json.loads(
 )
 
 
-def client_frame(spec: dict[str, Any]) -> ExecCall | ExecCallAs | ExecSubscribe | ExecPing:
+def client_frame(
+    spec: dict[str, Any],
+) -> ExecCall | ExecCallAs | ExecVouch | ExecSubscribe | ExecPing:
     kind = spec["kind"]
+    if kind == "vouch":
+        return ExecVouch(spec["rid"], spec["player"], spec["pass"])
     if kind == "call":
         payload = bytes.fromhex(spec["payloadHex"])
         return ExecCall(spec["rid"], spec["nodeType"], spec["key"], spec["method"], payload)
@@ -106,6 +117,13 @@ class Gateway:
         self.moved = False
         self.deny = False
         self.end_access: str | None = None
+        #: The app takes a call for a player only with the player's pass (ck-exec 0.27.0).
+        self.requires_pass = False
+        #: A host before ck-exec 0.27.0: it ends a session that sends a frame it does not know.
+        self.before_passes = False
+        #: A gateway that takes a pass and never answers; ``unanswered`` is set when it has one.
+        self.silent = False
+        self.unanswered = asyncio.Event()
         #: Every binary message received, as sent.
         self.frames: list[bytes] = []
 
@@ -115,6 +133,7 @@ class Gateway:
         if self.deny:
             await ws.close(4401, "token expired")
             return
+        vouched: set[int] = set()  # passes belong to the connection they were shown on
         async for message in ws:
             assert isinstance(message, bytes)
             self.frames.append(message)
@@ -123,10 +142,31 @@ class Gateway:
             if tag == 0x04:
                 await ws.send(b"\x84" + message[1:5])
                 continue
+            if tag == 0x06:  # vouch: rid, player, pass
+                if self.silent:
+                    self.unanswered.set()
+                    continue
+                if self.before_passes:
+                    await ws.close(1002, "unknown frame")
+                    return
+                shown = int.from_bytes(message[5:13], "little")
+                size = int.from_bytes(message[13:15], "little")
+                assert len(message) == 15 + size, "nothing follows the pass"
+                if message[15:].decode() == f"pass-for-{shown}":
+                    vouched.add(shown)
+                    await ws.send(b"\x81" + message[1:5] + b"\x00")
+                else:
+                    why = b"PASS_INVALID: the pass has expired"
+                    await ws.send(b"\x81" + message[1:5] + b"\x06" + why)
+                continue
             player: int | None = None
             if tag == 0x05:  # call-as: the player's id follows the request id
                 player = int.from_bytes(message[5:13], "little")
                 message = message[:5] + message[13:]
+                if self.requires_pass and player not in vouched:
+                    why = f"PASS_REQUIRED: vouch for player {player}, then call again".encode()
+                    await ws.send(b"\x81" + message[1:5] + b"\x06" + why)
+                    continue
             node_len = message[5]
             node = message[6 : 6 + node_len].decode()
             at = 6 + node_len
@@ -266,6 +306,206 @@ async def test_a_server_connection_calls_for_a_player_with_frame_05(
     await connection.close()
 
 
+# ---- the player pass (ck-exec 0.27.0): vouch, client frame 0x06 ----
+
+PASS = "aGVhZGVy.Y2xhaW1z.c2lnbmF0dXJl"
+
+
+def test_a_vouch_frame_is_the_shared_fixtures() -> None:
+    cases = [case for case in FIXTURE["client"] if case["frame"]["kind"] == "vouch"]
+    assert len(cases) == 2
+    # [0x06][rid u32][player u64][pass length u16][pass], little endian, nothing after it.
+    frame = encode_exec_frame(ExecVouch(7, 42, PASS))
+    assert frame.hex() == cases[0]["hex"]
+    assert frame == (
+        b"\x06" + (7).to_bytes(4, "little") + (42).to_bytes(8, "little")
+        + len(PASS).to_bytes(2, "little") + PASS.encode()
+    )  # fmt: skip
+    # A user id past 2^53, as an int or its decimal string.
+    big = 18446744073709551614
+    assert encode_exec_frame(ExecVouch(4294967295, str(big), PASS)).hex() == cases[1]["hex"]
+    assert encode_exec_frame(ExecVouch(4294967295, big, PASS)).hex() == cases[1]["hex"]
+
+
+def test_the_fixtures_pass_refusals_are_read_by_their_prefix() -> None:
+    replies = {
+        case["name"]: decode_exec_frame(bytes.fromhex(case["hex"]))
+        for case in FIXTURE["server"]
+        if case["frame"]["kind"] == "reply"
+    }
+    needs = replies["reply denied: a call-as that needs a pass"]
+    refused = replies["reply denied: a vouch whose pass was not taken"]
+    taken = replies["reply ok to a vouch, empty payload"]
+    assert isinstance(needs, ExecReply)
+    assert isinstance(refused, ExecReply)
+    assert isinstance(taken, ExecReply)
+    assert (needs.status, refused.status, taken.status, taken.payload) == (6, 6, 0, b"")
+
+    error = CrowdyExecError("Denied", needs.payload.decode())
+    assert error.pass_required()
+    assert not error.pass_invalid()
+    error = CrowdyExecError("Denied", refused.payload.decode())
+    assert error.pass_invalid()
+    assert not error.pass_required()
+    # The prefix and the status together: another status, or the words elsewhere, is neither.
+    assert (EXEC_PASS_REQUIRED, EXEC_PASS_INVALID) == ("PASS_REQUIRED", "PASS_INVALID")
+    for other in (
+        CrowdyExecError("AppError", "PASS_REQUIRED: a handler's own words"),
+        CrowdyExecError("Denied", "no PASS_REQUIRED: here"),
+        CrowdyExecError("Denied", "PASS_REQUIRED without the colon"),
+        CrowdyExecError("Busy", "rate limited, retry in 250 ms"),
+    ):
+        assert not other.pass_required()
+        assert not other.pass_invalid()
+
+
+@pytest.mark.parametrize(
+    ("pass_", "said"),
+    [
+        ("", "not empty"),
+        (None, "not empty"),
+        (b"bytes", "not empty"),
+        ("p" * 2049, "at most 2048 bytes"),
+        ("é" * 1025, "at most 2048 bytes"),  # counted in bytes of UTF-8
+    ],
+)
+def test_a_pass_is_a_string_of_1_to_2048_bytes_and_no_message_shows_it(
+    pass_: Any, said: str
+) -> None:
+    with pytest.raises(ValueError, match=said) as refused:
+        encode_exec_frame(ExecVouch(1, 42, pass_))
+    assert "ppp" not in str(refused.value)
+    assert len(encode_exec_frame(ExecVouch(1, 42, "p" * 2048))) == 15 + 2048
+    assert PASS not in repr(ExecVouch(1, 42, PASS))
+    assert "pass_=<redacted>" in repr(ExecVouch(1, 42, PASS))
+
+
+async def test_a_server_vouches_and_then_calls_for_the_player(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    a, _ = gateways
+    a.requires_pass = True
+    connection = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    # The app takes a call for a player only with the player's pass.
+    with pytest.raises(CrowdyExecError) as needs:
+        await connection.call_as(42, "player", "42", "grant", {"gold": 10})
+    assert needs.value.status == "Denied"
+    assert needs.value.pass_required()
+    assert not needs.value.pass_invalid()
+    # The SDK did not vouch by itself: one call-as frame went out, and no 0x06.
+    assert [frame[0] for frame in a.frames] == [0x05]
+
+    # A pass that is not taken is a reply the caller reads, and nothing is raised.
+    refused = await connection.vouch(42, "pass-for-7")
+    assert refused == ExecVouchReply("Denied", "PASS_INVALID: the pass has expired")
+    assert not refused.ok
+    assert refused.pass_invalid()
+    assert refused.error is not None
+    assert refused.error.pass_invalid()
+    with pytest.raises(CrowdyExecError):
+        await connection.call_as(42, "player", "42", "grant", {"gold": 10})
+
+    taken = await connection.vouch("42", "pass-for-42")
+    assert taken == ExecVouchReply("Ok")
+    assert taken.ok
+    assert not taken.pass_invalid()
+    assert taken.error is None
+    assert a.frames[-1] == encode_exec_frame(ExecVouch(4, 42, "pass-for-42"))
+    assert (await connection.call_as(42, "player", "42", "grant", {"gold": 10}))["player"] == "42"
+    # Another player on the same connection still needs their own.
+    with pytest.raises(CrowdyExecError) as other:
+        await connection.call_as(43, "player", "43", "grant")
+    assert other.value.pass_required()
+    # The server's own calls need no pass.
+    assert "player" not in await connection.call("lobby", "", "report", {"players": 3})
+    await connection.close()
+
+
+async def test_a_pass_belongs_to_the_connection_so_a_server_vouches_again_after_a_reconnect(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    a, _ = gateways
+    a.requires_pass = True
+    connection = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    assert (await connection.vouch(42, "pass-for-42")).ok
+    assert await connection.call_as(42, "player", "42", "grant")
+    await connection._redial(connection._ws)  # a new socket: the gateway holds no pass for it
+    with pytest.raises(CrowdyExecError) as needs:
+        await connection.call_as(42, "player", "42", "grant")
+    assert needs.value.pass_required()
+    assert (await connection.vouch(42, "pass-for-42")).ok
+    assert await connection.call_as(42, "player", "42", "grant")
+    await connection.close()
+
+
+async def test_vouch_refuses_before_it_sends_what_would_end_the_session(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    a, _ = gateways
+    # On a connection that is not a server's: Denied, and nothing sent.
+    player = await AsyncExecConnection.open(f"ws://127.0.0.1:{a.port}", "t", call_timeout=3)
+    with pytest.raises(CrowdyExecError) as denied:
+        await player.vouch(42, "pass-for-42")
+    assert denied.value.status == "Denied"
+    assert "vouch is for an organization's game server" in str(denied.value)
+    await player.close()
+
+    server = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    for bad_player, bad_pass in ((-1, "pass-for-42"), (42, ""), (42, "p" * 2049)):
+        with pytest.raises(ValueError):
+            await server.vouch(bad_player, bad_pass)
+    assert a.frames == []
+    await server.close()
+
+
+async def test_a_vouch_nobody_waits_for_leaves_no_number_behind(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    a, _ = gateways
+    a.silent = True
+    server = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    # A caller that is cancelled while it waits.
+    waiting = asyncio.create_task(server.vouch(42, "pass-for-42"))
+    await asyncio.wait_for(a.unanswered.wait(), 3)
+    assert len(server._pending) == 1
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert server._pending == {}
+    # And one that times out.
+    with pytest.raises(CrowdyExecError) as late:
+        await server.vouch(42, "pass-for-42", timeout=0.05)
+    assert late.value.status == "DeadlineExceeded"
+    assert server._pending == {}
+    await server.close()
+
+
+async def test_a_host_before_passes_ends_a_session_that_vouches(
+    gateways: tuple[Gateway, Gateway],
+) -> None:
+    # Why the SDK never vouches by itself: a host before ck-exec 0.27.0 does not know the
+    # frame and ends the session, and the caller is told no reply came.
+    a, _ = gateways
+    a.before_passes = True
+    connection = await AsyncExecConnection.open_as_server(
+        f"ws://127.0.0.1:{a.port}", "server-token", call_timeout=3
+    )
+    with pytest.raises(CrowdyExecError) as lost:
+        await connection.vouch(42, "pass-for-42")
+    assert lost.value.status == "Unavailable"
+    assert not lost.value.pass_invalid()
+    assert [frame[0] for frame in a.frames] == [0x06]
+    await connection.close()
+
+
 async def test_call_as_is_denied_locally_on_a_connection_that_is_not_a_servers(
     gateways: tuple[Gateway, Gateway],
 ) -> None:
@@ -338,6 +578,20 @@ def test_the_blocking_connection_calls_and_subscribes() -> None:
             "host": "host-sync",
             "player": "9",
         }
+        # The player pass, on the blocking connection: one class of reply in both.
+        gateway.requires_pass = True
+        with pytest.raises(CrowdyExecError) as needs:
+            server.call_as(42, "player", "42", "grant")
+        assert needs.value.pass_required()
+        assert server.vouch(42, "pass-for-7") == ExecVouchReply(
+            "Denied", "PASS_INVALID: the pass has expired"
+        )
+        assert server.vouch(42, "pass-for-42") == ExecVouchReply("Ok")
+        assert gateway.frames[-1][0] == 0x06
+        assert server.call_as(42, "player", "42", "grant")["player"] == "42"
+        with pytest.raises(ValueError):
+            server.vouch(42, "")
+        gateway.requires_pass = False
         server.close()
     finally:
         assert stop is not None
