@@ -16,14 +16,13 @@ Async source: ``crowdypy._sync.domains.sign_in_line`` is generated from this mod
 
 from __future__ import annotations
 
-import inspect
 import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
-from crowdypy.domains._base import sleep
+from crowdypy.domains._base import settle, sleep
 from crowdypy.errors import CrowdyError, platform_busy_of, retry_wait_ms, sign_in_queue_of
 
 __all__ = [
@@ -185,17 +184,19 @@ async def wait_in_sign_in_line[T](
         else:
             new_challenge = True
         if on_place is not None:
-            told = on_place(
-                SignInLinePlace(
-                    place=waiting.place if waiting is not None else None,
-                    estimated_wait_ms=waiting.estimated_wait_ms if waiting is not None else None,
-                    line=waiting.line if waiting is not None else None,
-                    retry_after_ms=wait_ms,
-                    attempt=attempt,
+            await settle(
+                on_place(
+                    SignInLinePlace(
+                        place=waiting.place if waiting is not None else None,
+                        estimated_wait_ms=waiting.estimated_wait_ms
+                        if waiting is not None
+                        else None,
+                        line=waiting.line if waiting is not None else None,
+                        retry_after_ms=wait_ms,
+                        attempt=attempt,
+                    )
                 )
             )
-            if inspect.isawaitable(told):
-                await told
         if should_stop is None:
             await sleep(wait_ms / 1000.0)
         else:

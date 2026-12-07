@@ -9,6 +9,7 @@ Async source: ``crowdypy._sync.domains`` is generated from this package by
 from __future__ import annotations
 
 import time
+import inspect
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,7 +17,7 @@ from crowdypy._operation import Operation
 from crowdypy.errors import CrowdyProtocolError
 from crowdypy._sync.graphql import GraphQLClient
 
-__all__ = ["Domain", "omit_none", "sleep"]
+__all__ = ["Domain", "omit_none", "settle", "sleep"]
 
 
 class Domain:
@@ -47,3 +48,10 @@ def omit_none(values: Mapping[str, Any]) -> dict[str, Any]:
 
 def sleep(seconds: float) -> None:
     time.sleep(seconds)
+
+
+def settle(value: object) -> None:
+    """Wait for what a caller's callback returned when it is awaitable (a coroutine function
+    was given), and do nothing otherwise. In the blocking twin a callback has already run."""
+    if inspect.isawaitable(value):
+        value

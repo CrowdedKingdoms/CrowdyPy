@@ -521,6 +521,13 @@ security review's five findings carried from the start.
   flight short at `max_wait_ms`: a domain module may use nothing of asyncio but `sleep`.
   The clock, the sleep and the random number are module names (`_now_ms`, `sleep`,
   `_spread`) that tests replace; none is an argument.
+- **A caller's callback that may be a coroutine function goes through `settle`**
+  (`domains/_base.py`): in the blocking twin `if inspect.isawaitable(told)` on a value typed
+  `None` is an unreachable statement, and mypy refuses it.
+- **Run mypy the way CI does before a push:** `uv sync --frozen --group dev
+  --no-install-project` into a scratch environment, then `uv run --no-sync mypy`. With the
+  project installed, `crowdypy._sync` is read from the installed copy and its errors are not
+  reported; CI's lint job failed on the first push of this branch for that reason.
 - **Not wrapped:** `mintManagedPlayerToken`, as before.
 - Tests: `tests/unit/domains/test_sign_in_line.py`.
 - **Both pins name pull request heads until `dev/v18.45.0` and `dev/v0.99.0` exist**
