@@ -5,4 +5,4 @@ pins under `[tool.crowdypy.crowdycpp]`. It is written by
 `scripts/vendor_crowdycpp.py` and checked in CI by re-deriving it from that commit.
 Do not edit it: change CrowdyCPP, release it on the same tier, and re-vendor.
 
-Vendored from `dev/v0.98.1` (`4030d93399974aa19c7584de890b2235563b1cb0`).
+Vendored from `feat/sign-in-line` (`096cb86704b972e88b0e36f6d8e1fa1bed0602a2`).

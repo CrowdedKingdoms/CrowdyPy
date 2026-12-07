@@ -11,6 +11,8 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
+**v0.45.0: the sign-in line.** When more players sign in than the platform can take at that moment, a managed player's sign-in is refused `PLATFORM_BUSY` with a place in a line, an estimated wait, and a ticket (Application API v2.99.0). `sign_in_queue_of(error)` reads that refusal; `portal.exchange_managed_player_assertion` and `sign_in_with_minecraft` take the ticket as `queue_ticket`; `portal.sign_in_queue(tickets)` reads up to 1,000 places in one call; and `wait_in_sign_in_line` tries, tells you the place, waits what the platform asked, and tries again. No existing call changes, and a sign-in that is given no ticket sends what 0.44.1 sent. See [the sign-in line](#the-sign-in-line). Mirrors CrowdyJS 18.45.0 and vendors CrowdyCPP 0.99.0.
+
 **v0.44.1: 0.44.0 for test and production.** No call is added or changed, and a program written for 0.44.0 runs as it is. The vendored core is CrowdyCPP 0.98.1 (0.98.0 stayed on dev), the pin is CrowdyJS 18.44.1, and `schema.gql` is the Application API's at v2.100.0. Receiving on a connection is as fast as with 0.43.0 again: 0.44.0 delivered about 7% fewer notifications a second, from one line of the vendored core's receive path, which CrowdyCPP 0.98.1 moved out of line (`benchmarks/README.md`). 0.44.0 stayed on dev, so this is the first release after 0.42.1 on test and production. It needs what 0.44.0 needs.
 
 **v0.44.0: a refused send names its player, a notice says a carried player changed, and Application API v2.97.0.** From realtime servers v0.52.0 a fleet session is sent every refusal with the carried player its send was for (`send_refused`, with `named`, `carried`, and `message_type`) and a notice when something about a carried player changed (`player_changed`). The session asks for both unless you switch them off (`named_refusals`, `player_notices`), and an earlier realtime server ignores the request. `fleet_sessions.player_changes` says when each player's teams and channels, contacts and blocks, communication settings, and app state last changed, and `fleet_sessions.read_player` reads them in one request with the player's token. `voxels.list_by_distance` answers `completeThrough`, the mark to pass as the next `since`, and still works against an Application API before v2.97.0. `exec.status` and `exec.instances` say which hubs the platform is holding back, and a call to one is refused with `start_failed`, which nothing sends again. No request and no socket follows a redirect. **From this release `voxels.count`, `usage.app_graphql_operations`, `exec.instances`, and `exec.status` need Application API v2.97.0**, and `fleet_sessions.player_changes` and `usage.org_token_operations` are new with it. Application API v2.97.0 and ck-exec 0.28.0 are on dev since December 2, 2026, and realtime servers v0.52.0 since December 3, 2026. Test and production run earlier releases, where those six calls are refused. Run live on dev on December 4, 2026. Vendors CrowdyCPP 0.98.0; schema at CrowdyJS 18.44.0. See [A refused send names its player](#a-refused-send-names-its-player), [A notice says a carried player changed](#a-notice-says-a-carried-player-changed), and [MIGRATION.md](MIGRATION.md).
@@ -450,6 +452,9 @@ failed, and when the next is tried. Deploying a version that changes the node ty
 `exec.restart_type`, ends the hold. Every other `Unavailable` is the platform's and is worth
 calling again shortly.
 
+A managed player's sign-in that must wait in [the sign-in line](#the-sign-in-line) is a
+`PLATFORM_BUSY` too: `sign_in_queue_of(error)` (0.45.0) reads its place, wait and ticket.
+
 A `PLATFORM_BUSY` refusal names a wait (`platform_busy_of(error).retry_after_ms`). Pass it
 through `crowdypy.retry_wait_ms` before you wait on it: the result is never below 0 or above
 30 seconds (`MAX_RETRY_AFTER_WAIT_MS`), whatever the answer said. Every wait the SDK makes on
@@ -462,6 +467,109 @@ is (0.42.0): the SDK asks nothing more, of the instance or of the shared origin.
 `PLATFORM_BUSY`, wait `retry_wait_ms(failure.retry_after_ms)` before you call `connect()`
 again, and call it from one place. Only an assignment that got no answer re-discovers and
 asks once more.
+
+## The sign-in line
+
+When more players sign in than the platform can take at that moment, a managed player's
+sign-in is refused `PLATFORM_BUSY` with a place in a line, an estimated wait, and a ticket
+(0.45.0, Application API v2.99.0). The sign-in is let in when its turn comes. Three sign-ins
+stand in the line: `portal.exchange_managed_player_assertion`,
+`portal.sign_in_with_minecraft`, and the `mintManagedPlayerToken` request your own server
+sends. Crowded Kingdoms switches the line on or off for a whole environment. While it is off
+no place arrives, and everything below still works.
+
+**Read the refusal** with `crowdypy.sign_in_queue_of(error)`. It answers `None` for any other
+error, and otherwise:
+
+| Field | Meaning |
+| --- | --- |
+| `ticket` | Send it as `queue_ticket` with the next try of the same sign-in. A string of 1 to 512 characters; a refusal whose ticket is anything else reads as `None` |
+| `place` | How many sign-ins are ahead |
+| `estimated_wait_ms` | The wait until its turn, estimated when the refusal was made |
+| `line` | Which line holds the sign-in: `TIER` (the platform is admitting sign-ins as fast as it can), `ORGANIZATION` (your organization is at its own sign-ins a minute), `MOJANG` (Minecraft's own sign-in service is slow), or `None` when the Application API does not say. Always a short upper-case word or `None` |
+| `retry_after_ms` | When to try again; wait `retry_wait_ms` of it, and at least 200 ms |
+| `new_challenge` | `sign_in_with_minecraft` only: `True` when the next try needs a new server id |
+
+**Let the SDK wait** with `wait_in_sign_in_line`. You give it a function that makes one try
+of your sign-in. It tries, tells you the place, waits the time the platform asked, and tries
+again with the ticket, until the player is in:
+
+```python
+from crowdypy import wait_in_sign_in_line
+
+access = await wait_in_sign_in_line(
+    lambda attempt: game.portal.exchange_managed_player_assertion(
+        app_id, assertion, queue_ticket=attempt.queue_ticket
+    ),
+    on_place=lambda at: show_wait(at.place, at.estimated_wait_ms, at.line),
+    max_wait_ms=5 * 60_000,  # default: ten minutes
+)
+```
+
+The blocking form is `crowdypy.sync.wait_in_sign_in_line`, with the same arguments and a
+blocking `sign_in`.
+
+- **How long it waits on one answer:** what the platform asked, never less than 200 ms
+  (`SIGN_IN_LINE_MIN_WAIT_MS`) and never more than 30 seconds. The platform's longest hints
+  are about 33 seconds, so a try can come back up to 3 seconds before the platform asked.
+  That try is told to wait again and keeps its place.
+- `on_place` is told `place=None` when the platform is busy and named no place (a line that
+  is full, or the line switched off). The helper waits on that answer too. It may be a
+  coroutine function: the helper awaits it, and an exception it raises ends the wait and is
+  yours.
+- Any other error is raised at once, as it is: `ASSERTION_REJECTED`, `RATE_LIMITED`, the
+  player gate's refusals. Waiting does not help those.
+- When `max_wait_ms` would be passed it raises the last busy refusal, so `sign_in_queue_of`
+  still reads the place. A try in flight is not cut short: it ends by its own timeout.
+- **To end the wait**, cancel the task, or pass `should_stop`: a function the helper asks
+  before and after each try and every 100 ms of a wait. When it answers true the helper
+  raises `SignInLineStopped`. The blocking form has `should_stop` only.
+- A sign-in that is told to wait has not spent its assertion: send the same one again while
+  it lasts. An assertion lives at most 300 seconds, so for a longer wait your function asks
+  your sign-in service for a new one.
+- A Minecraft sign-in asks `portal.minecraft_challenge` for a new server id only when
+  `attempt.new_challenge` is true.
+
+**A game server that holds many waiting players** reads all their places with one call.
+`portal.sign_in_queue(tickets)` takes up to 1,000 tickets (`SIGN_IN_QUEUE_MAX_TICKETS`) and
+answers a `SignInQueuePlace` (`place`, `estimated_wait_ms`, `ready`, `expired`) for each, in
+the order asked. It tries no sign-in, needs no credential, and costs the platform far less
+than a sign-in:
+
+```python
+# Once a second, for every player your server keeps waiting.
+asked = list(waiting)  # players come and go while the call is away
+places = await client.portal.sign_in_queue([player.queue_ticket for player in asked])
+for player, at in zip(asked, places, strict=True):
+    if at.ready:
+        sign_in(player, player.queue_ticket)  # its turn has come: try now, with the ticket
+    elif at.expired:
+        sign_in(player, None)  # no ticket, or one no longer good: try without it
+    else:
+        tell(player, at.place, at.estimated_wait_ms)
+```
+
+Take each player's first ticket from `sign_in_queue_of` on the error your server's own mint
+raised, and replace it with the ticket of each later refusal.
+
+- **A player with no ticket is safe in the list.** An entry that cannot be a ticket (`None`,
+  an empty string, a string over 512 characters) is answered `expired` without being sent,
+  and the rest are sent in their order. A string the platform does not know answers
+  `expired` too.
+- **The answer is checked.** A list of another length, or an entry that is not a place, is
+  refused whole with a `CrowdyProtocolError`: no place is given to the wrong player.
+- Reads are counted by network address, in tickets. An address that reads far more than
+  once a second is refused `RATE_LIMITED` with `retryAfterMs`. Send only tickets the
+  platform handed your own sign-ins.
+
+A try without its ticket keeps its place, so a client that sends none is served in its turn
+as well. The ticket lets the platform skip work, and `sign_in_queue` needs it.
+
+**An Application API without the line** (one before v2.99.0) has no `queueTicket` field and
+refuses a sign-in that carries one, in a text that repeats the request, the assertion or the
+joined server id included. The SDK drops that refusal, sends the sign-in once more without
+the ticket, and gives you the second answer. Only an environment taken back to an older
+release while clients hold tickets meets this.
 
 ## Player safety
 
