@@ -911,6 +911,28 @@ Result<std::uint8_t> Connection::sendHeartbeatAs(Sender as, const wire::ChunkCoo
 // Receive path
 // ---------------------------------------------------------------------------
 
+#if defined(_MSC_VER)
+#define CROWDY_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define CROWDY_NOINLINE __attribute__((noinline))
+#else
+#define CROWDY_NOINLINE
+#endif
+
+namespace {
+
+// Whether a GENERIC_ERROR_MESSAGE is one a connection reads: 3 bytes, or for a fleet session
+// 3 or 11 (realtime servers v0.52.0). OUT OF LINE ON PURPOSE. A refusal is rare, and with
+// this test written inline in handleDatagram every received message cost about 30 ns more
+// (0.98.0: 7% on plain bundles, 9% on signed ones, benchmarks/README.md "bench_receive
+// (0.98.1)"). The branch is never taken by an actor update; the cost was in the code the
+// compiler made for the per-message path around it.
+CROWDY_NOINLINE bool refusalWellFormed(bool fleet, Bytes message) {
+  return fleet ? wire::parseFleetRefusal(message).ok() : wire::parseGenericError(message).ok();
+}
+
+}  // namespace
+
 bool Connection::admitFleetFrame(Bytes& message, bool signedBundle, const Credentials& creds,
                                  std::int64_t now) {
   const std::uint8_t type = message[0];
@@ -1130,7 +1152,7 @@ void Connection::handleDatagram(Bytes datagram) {
       // it asked, in 11 (the last 8 the game token id the refused message named). It reads
       // both lengths at any time and nothing else: the length says which form it is. A
       // player's connection is only ever sent three bytes and reads them as before.
-      if (fleet_ ? !wire::parseFleetRefusal(message).ok() : !wire::parseGenericError(message).ok()) {
+      if (!refusalWellFormed(static_cast<bool>(fleet_), message)) {
         std::lock_guard lock(statsMutex_);
         ++stats_.malformed;
         return;

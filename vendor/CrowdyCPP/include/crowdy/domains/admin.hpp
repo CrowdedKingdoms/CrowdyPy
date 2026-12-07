@@ -1265,61 +1265,14 @@ class UsageAPI : public detail::AdminDomain {
   void appSummaryAsync(const graphql::JVal& vars, graphql::GraphQLCallback cb) const {
     execUnwrapAsync(gen::usage::kAppUsageSummaryDocument, vars, {}, std::move(cb));
   }
-  /// The AppGraphqlOperations and OrgTokenOperations documents (0.98.0). The first is the
-  /// generated document with the argument `to` and each row's `calls`; the second is new.
-  /// They are written here because the published schema this SDK generates from does not
-  /// carry Application API v2.97.0 yet; they move to operations/usage/ when it does
-  /// (AGENTS.md, "What to do when the published schema has v2.97").
+  /// The AppGraphqlOperations and OrgTokenOperations documents (0.98.0), under the names
+  /// 0.98.0 gave them. The first has the argument `to` and each row's `calls`; the second
+  /// was new. Generated from operations/usage/ since 0.98.1, the same bytes 0.98.0 wrote
+  /// out here while the published schema did not carry Application API v2.97.0.
   static constexpr std::string_view kAppGraphqlOperationsDocument =
-      R"gql(query AppGraphqlOperations(
-  $orgId: BigInt!
-  $appId: BigInt!
-  $since: DateTime!
-  $limit: Int
-  $to: DateTime
-) {
-  appGraphqlOperations(
-    orgId: $orgId
-    appId: $appId
-    since: $since
-    limit: $limit
-    to: $to
-  ) {
-    operationName
-    totalOps
-    calls
-    sendBytes
-    recvBytes
-  }
-})gql";
+      gen::usage::kAppGraphqlOperationsDocument;
   static constexpr std::string_view kOrgTokenOperationsDocument =
-      R"gql(query OrgTokenOperations(
-  $orgId: BigInt!
-  $from: DateTime!
-  $to: DateTime
-  $orgTokenId: BigInt
-  $appId: BigInt
-  $perMinute: Boolean
-) {
-  orgTokenOperations(
-    orgId: $orgId
-    from: $from
-    to: $to
-    orgTokenId: $orgTokenId
-    appId: $appId
-    perMinute: $perMinute
-  ) {
-    from
-    to
-    rows {
-      operationName
-      minute
-      calls
-      errors
-    }
-    truncated
-  }
-})gql";
+      gen::usage::kOrgTokenOperationsDocument;
 
   /// The top GraphQL operations of an app, ranked by bytes (`appGraphqlOperations`). `vars`
   /// are the operation's own variables, sent as they are: `orgId`, `appId`, `since`, and

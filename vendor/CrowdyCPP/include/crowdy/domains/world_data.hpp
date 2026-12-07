@@ -329,26 +329,31 @@ class VoxelsAPI : public DomainBase {
   /// here while the published schema did not carry `voxelUpdateCount` and
   /// `deleteVoxelUpdates`).
   ///
-  /// Since 0.98.0 kVoxelUpdateCountDocument is written here again: it is the generated
-  /// document with `newestCreatedAt`, which Application API v2.97.0 added and the published
-  /// schema this SDK generates from does not carry yet (AGENTS.md, "What to do when the
-  /// published schema has v2.97").
+  /// 0.98.0 wrote kVoxelUpdateCountDocument out here again, with `newestCreatedAt`
+  /// (Application API v2.97.0), while the published schema did not carry the field. Since
+  /// 0.98.1 it is the generated document again, the same bytes.
   static constexpr std::string_view kVoxelUpdateCountDocument =
-      R"gql(query VoxelUpdateCount($input: VoxelUpdateSelectionInput!) {
-  voxelUpdateCount(input: $input) {
-    edits
-    chunks
-    newestCreatedAt
-  }
-})gql";
+      gen::voxels::kVoxelUpdateCountDocument;
   static constexpr std::string_view kDeleteVoxelUpdatesDocument =
       gen::voxels::kDeleteVoxelUpdatesDocument;
 
-  /// The three stored-edits reads as 0.98.0 sends them first: the generated documents with
-  /// `completeThrough` (Application API v2.97.0). They are written here because the
-  /// published schema does not carry the field yet. Against an Application API that does
-  /// not have it, the generated documents are sent in their place (listByDistance()).
+  /// The three stored-edits reads as they are sent first: with `completeThrough`
+  /// (Application API v2.97.0). Generated from operations/voxels/ since 0.98.1, the same
+  /// bytes 0.98.0 wrote out here. Against an Application API that does not have the field,
+  /// the fallback documents below are sent in their place (listByDistance()).
   static constexpr std::string_view kListVoxelUpdatesByDistanceDocument =
+      gen::voxels::kListVoxelUpdatesByDistanceDocument;
+  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsDocument =
+      gen::voxels::kListVoxelUpdatesByDistanceCellsDocument;
+  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsTimedDocument =
+      gen::voxels::kListVoxelUpdatesByDistanceCellsTimedDocument;
+
+  /// The same three reads without `completeThrough`: what is sent in their place, for the
+  /// rest of the client's lifetime, once an Application API has refused the field (one
+  /// before v2.97.0). They are 0.98.0's generated documents, byte for byte, written here
+  /// because operations/ holds one document for each operation name. ChunkStore's catch-up
+  /// sends the timed one always: it does not read `completeThrough`.
+  static constexpr std::string_view kListVoxelUpdatesByDistanceFallbackDocument =
       R"gql(query ListVoxelUpdatesByDistance($input: ListVoxelUpdatesByDistanceInput!) {
   listVoxelUpdatesByDistance(input: $input) {
     centerCoordinate {
@@ -358,7 +363,6 @@ class VoxelsAPI : public DomainBase {
     }
     limit
     skip
-    completeThrough
     chunks {
       coordinates {
         x
@@ -381,12 +385,11 @@ class VoxelsAPI : public DomainBase {
     }
   }
 })gql";
-  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsDocument =
+  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsFallbackDocument =
       R"gql(query ListVoxelUpdatesByDistanceCells($input: ListVoxelUpdatesByDistanceInput!) {
   listVoxelUpdatesByDistance(input: $input) {
     limit
     skip
-    completeThrough
     chunks {
       coordinates {
         x
@@ -405,12 +408,11 @@ class VoxelsAPI : public DomainBase {
     }
   }
 })gql";
-  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsTimedDocument =
+  static constexpr std::string_view kListVoxelUpdatesByDistanceCellsTimedFallbackDocument =
       R"gql(query ListVoxelUpdatesByDistanceCellsTimed($input: ListVoxelUpdatesByDistanceInput!) {
   listVoxelUpdatesByDistance(input: $input) {
     limit
     skip
-    completeThrough
     chunks {
       coordinates {
         x
@@ -487,14 +489,14 @@ class VoxelsAPI : public DomainBase {
     graphql::JVal vars;
     vars["input"] = input;
     return storedEdits(kListVoxelUpdatesByDistanceDocument,
-                       gen::voxels::kListVoxelUpdatesByDistanceDocument, vars);
+                       kListVoxelUpdatesByDistanceFallbackDocument, vars);
   }
 
   void listByDistanceAsync(const graphql::JVal& input, graphql::GraphQLCallback cb) const {
     graphql::JVal vars;
     vars["input"] = input;
     storedEditsAsync(kListVoxelUpdatesByDistanceDocument,
-                     gen::voxels::kListVoxelUpdatesByDistanceDocument, std::move(vars), std::move(cb));
+                     kListVoxelUpdatesByDistanceFallbackDocument, std::move(vars), std::move(cb));
   }
 
   /// listByDistance over a ChunkRegion: the recorded edits of its chunks, grouped per chunk and
@@ -518,7 +520,7 @@ class VoxelsAPI : public DomainBase {
     graphql::JVal vars;
     vars["input"] = area.toInput(appId);
     return storedEdits(kListVoxelUpdatesByDistanceCellsDocument,
-                       gen::voxels::kListVoxelUpdatesByDistanceCellsDocument, vars);
+                       kListVoxelUpdatesByDistanceCellsFallbackDocument, vars);
   }
 
   void listInRegionCellsAsync(std::string_view appId, const ChunkRegion& area,
@@ -526,7 +528,7 @@ class VoxelsAPI : public DomainBase {
     graphql::JVal vars;
     vars["input"] = area.toInput(appId);
     storedEditsAsync(kListVoxelUpdatesByDistanceCellsDocument,
-                     gen::voxels::kListVoxelUpdatesByDistanceCellsDocument, std::move(vars), std::move(cb));
+                     kListVoxelUpdatesByDistanceCellsFallbackDocument, std::move(vars), std::move(cb));
   }
 
   /// listInRegionCells() with each edit's `createdAt`, the server time of its latest write,
@@ -535,7 +537,7 @@ class VoxelsAPI : public DomainBase {
     graphql::JVal vars;
     vars["input"] = area.toInput(appId);
     return storedEdits(kListVoxelUpdatesByDistanceCellsTimedDocument,
-                       gen::voxels::kListVoxelUpdatesByDistanceCellsTimedDocument, vars);
+                       kListVoxelUpdatesByDistanceCellsTimedFallbackDocument, vars);
   }
 
   void listInRegionCellsTimedAsync(std::string_view appId, const ChunkRegion& area,
@@ -543,7 +545,7 @@ class VoxelsAPI : public DomainBase {
     graphql::JVal vars;
     vars["input"] = area.toInput(appId);
     storedEditsAsync(kListVoxelUpdatesByDistanceCellsTimedDocument,
-                     gen::voxels::kListVoxelUpdatesByDistanceCellsTimedDocument, std::move(vars),
+                     kListVoxelUpdatesByDistanceCellsTimedFallbackDocument, std::move(vars),
                      std::move(cb));
   }
 

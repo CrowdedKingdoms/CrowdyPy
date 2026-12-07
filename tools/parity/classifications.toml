@@ -88,6 +88,29 @@ FleetSession = "AsyncFleetSession"
 "mutation.setOrgStatus" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setSuperAdmin" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setTerritoryPolicy" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+# Application API v2.98.0 to v2.100.0 (0.44.1, the pin at CrowdyJS 18.44.1, whose schema.gql is
+# v2.100.0's): seat plans and the sign-in line. CrowdyJS 18.44.1 wraps none of them. The
+# game-server calls (playerSeats, seatPlans, redeemSeatCode, beginSeatCheckout, issueSeatCode,
+# releaseSeat, signInQueue) are calls a Python game server makes: delete the entry when the
+# wrapper comes.
+"mutation.reprocessTebexEvent" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"mutation.setSignInQueue" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"mutation.setTebexSeatPackage" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"mutation.setTebexSeats" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"query.signInQueueState" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"query.tebexSeatsStatus" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"query.tebexWebhookEvents" = { kind = "browser-exclusion", reason = "operator only: the switch and the state of the sign-in line, and the seat seller's webhook and packages; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"mutation.assignSeat" = { kind = "browser-exclusion", reason = "support's calls on a seat plan (an organization admin with manage_players, or an operator); a person's tool, and no SDK wraps it" }
+"mutation.grantSeatPlan" = { kind = "browser-exclusion", reason = "support's calls on a seat plan (an organization admin with manage_players, or an operator); a person's tool, and no SDK wraps it" }
+"mutation.setSeatPlanRevoked" = { kind = "browser-exclusion", reason = "support's calls on a seat plan (an organization admin with manage_players, or an operator); a person's tool, and no SDK wraps it" }
+"query.seatPlanRecords" = { kind = "browser-exclusion", reason = "support's calls on a seat plan (an organization admin with manage_players, or an operator); a person's tool, and no SDK wraps it" }
+"mutation.beginSeatCheckout" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"mutation.issueSeatCode" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"mutation.redeemSeatCode" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"mutation.releaseSeat" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"query.playerSeats" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"query.seatPlans" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
+"query.signInQueue" = { kind = "browser-exclusion", reason = "the places of waiting sign-ins in the sign-in line (Application API v2.99.0); no SDK wraps it yet: it comes with the release that reads the line, CrowdyJS first" }
 "mutation.unblockAccount" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setTierAccessMode" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setUserTierAccess" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }

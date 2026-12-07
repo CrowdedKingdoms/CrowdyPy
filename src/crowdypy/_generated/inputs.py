@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: b4bf078037ca093033d8c2975ab8b9a4e5ee2a801076282b27d8acbfa4e41e07
+schema.gql sha256: 4714b73119a942e671338b37299fceb98784bc36403449fa2f4e704c52a1f398
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 import msgspec
 from msgspec import UNSET, UnsetType
 
-from crowdypy._generated.enums import AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, ServerState, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
+from crowdypy._generated.enums import AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, SeatState, ServerState, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
 
 
 class AcceptedDocumentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'document_id': 'documentId'}):
@@ -85,6 +85,14 @@ class AssignGroupToGridInput(msgspec.Struct, kw_only=True, omit_defaults=True, r
     group_role_id: str | None | UnsetType = UNSET
     permission_keys: list[str]
     expires_at: str | None | UnsetType = UNSET
+
+
+class AssignSeatInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'plan_id': 'planId', 'seat_no': 'seatNo', 'user_id': 'userId'}):
+    app_id: str
+    plan_id: str
+    seat_no: int
+    user_id: str | None | UnsetType = UNSET
+    reason: str
 
 
 class AuthorizeAppInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId'}):
@@ -530,9 +538,10 @@ class DeleteVoxelUpdatesInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     dry_run: bool
 
 
-class ExchangeManagedPlayerAssertionInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId'}):
+class ExchangeManagedPlayerAssertionInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'queue_ticket': 'queueTicket'}):
     app_id: str
     assertion: str
+    queue_ticket: str | None | UnsetType = UNSET
 
 
 class ExchangePortalCodeInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'code_verifier': 'codeVerifier'}):
@@ -647,6 +656,15 @@ class GrantGridPermissionsInput(msgspec.Struct, kw_only=True, omit_defaults=True
     expires_at: str | None | UnsetType = UNSET
 
 
+class GrantSeatPlanInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'plan_id': 'planId', 'paid_through': 'paidThrough', 'holder_user_id': 'holderUserId'}):
+    app_id: str
+    plan_id: str | None | UnsetType = UNSET
+    seats: int
+    paid_through: str
+    holder_user_id: str | None | UnsetType = UNSET
+    reason: str
+
+
 class GrantTierFeatureInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'tier_id': 'tierId', 'feature_key': 'featureKey'}):
     'Grant or revoke a feature key for an access tier.'
     app_id: str
@@ -742,7 +760,7 @@ class MintGridTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, renam
     ttl_seconds: int | None | UnsetType = UNSET
 
 
-class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'external_id': 'externalId', 'session_ttl_seconds': 'sessionTtlSeconds', 'age_years': 'ageYears'}):
+class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'external_id': 'externalId', 'session_ttl_seconds': 'sessionTtlSeconds', 'age_years': 'ageYears', 'queue_ticket': 'queueTicket'}):
     app_id: str
     external_id: str
     gamertag: str | None | UnsetType = UNSET
@@ -750,6 +768,7 @@ class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=Tr
     age_years: int | None | UnsetType = UNSET
     country: str | None | UnsetType = UNSET
     region: str | None | UnsetType = UNSET
+    queue_ticket: str | None | UnsetType = UNSET
 
 
 class NearbyGridPermissionsInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'user_id': 'userId', 'low_chunk': 'lowChunk', 'high_chunk': 'highChunk'}):
@@ -960,6 +979,15 @@ class SaveCrowdyStudioProjectMetadataInput(msgspec.Struct, kw_only=True, omit_de
     sdk_version: str | None | UnsetType = UNSET
     abi_version: int | None | UnsetType = UNSET
     idempotency_key: str | None | UnsetType = UNSET
+
+
+class SeatOfPlanInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'plan_id': 'planId', 'seat_no': 'seatNo', 'holder_user_id': 'holderUserId', 'plan_key': 'planKey'}):
+    "Names a seat of a plan and shows the caller may manage it: `holderUserId`, the account that holds the plan, or `planKey`, the plan's secret. An admin's session needs neither."
+    app_id: str
+    plan_id: str
+    seat_no: int
+    holder_user_id: str | None | UnsetType = UNSET
+    plan_key: str | None | UnsetType = UNSET
 
 
 class SetAllowancePoolInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'effective_from': 'effectiveFrom'}):
@@ -1238,6 +1266,13 @@ class SetRateCardInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename=
     reason: str
 
 
+class SetSeatPlanRevokedInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'plan_id': 'planId'}):
+    app_id: str
+    plan_id: str
+    revoked: bool
+    reason: str
+
+
 class SetTeamPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'creation_policy': 'creationPolicy', 'default_membership_policy': 'defaultMembershipPolicy', 'max_members': 'maxMembers', 'max_groups_per_user': 'maxGroupsPerUser'}):
     'Set the per-app team creation/membership policy (app-admin only).'
     app_id: str
@@ -1245,6 +1280,20 @@ class SetTeamPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, renam
     default_membership_policy: str | None | UnsetType = UNSET
     max_members: int | None | UnsetType = UNSET
     max_groups_per_user: int | None | UnsetType = UNSET
+
+
+class SetTebexSeatPackageInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'package_id': 'packageId', 'app_id': 'appId'}):
+    package_id: str
+    app_id: str
+    seats: int
+    active: bool | None | UnsetType = UNSET
+    reason: str
+
+
+class SetTebexSeatsInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'webhook_enabled': 'webhookEnabled', 'accept_test_payments': 'acceptTestPayments'}):
+    webhook_enabled: bool | None | UnsetType = UNSET
+    accept_test_payments: bool | None | UnsetType = UNSET
+    reason: str
 
 
 class SetTerritoryPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'country_code': 'countryCode', 'region_code': 'regionCode', 'min_age': 'minAge'}):
@@ -1256,7 +1305,7 @@ class SetTerritoryPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     reason: str
 
 
-class SignInWithMinecraftInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'server_id': 'serverId', 'birth_date': 'birthDate', 'parental_confirmation': 'parentalConfirmation', 'accepted_documents': 'acceptedDocuments'}):
+class SignInWithMinecraftInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'server_id': 'serverId', 'birth_date': 'birthDate', 'parental_confirmation': 'parentalConfirmation', 'accepted_documents': 'acceptedDocuments', 'queue_ticket': 'queueTicket'}):
     'A Minecraft player signing in to one of Crowded Kingdoms’ own apps (signInWithMinecraft).'
     app_id: str
     username: str
@@ -1265,6 +1314,7 @@ class SignInWithMinecraftInput(msgspec.Struct, kw_only=True, omit_defaults=True,
     country: str
     parental_confirmation: bool | None | UnsetType = UNSET
     accepted_documents: list[AcceptedDocumentInput]
+    queue_ticket: str | None | UnsetType = UNSET
 
 
 class SingleActorMessageInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'target_uuid': 'targetUuid', 'sequence_number': 'sequenceNumber'}):
@@ -1340,7 +1390,7 @@ class UpdateActorStateInput(msgspec.Struct, kw_only=True, omit_defaults=True, re
     public_state: str | None | UnsetType = UNSET
 
 
-class UpdateAppInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'wilderness_writes_open': 'wildernessWritesOpen', 'replay_logging_enabled': 'replayLoggingEnabled', 'replay_logging_records_media': 'replayLoggingRecordsMedia', 'replay_logging_records_voice': 'replayLoggingRecordsVoice', 'replay_logging_records_video': 'replayLoggingRecordsVideo', 'claim_owner_keys': 'claimOwnerKeys', 'min_player_age': 'minPlayerAge', 'idle_timeout_seconds': 'idleTimeoutSeconds', 'max_voice_speakers': 'maxVoiceSpeakers', 'max_video_speakers': 'maxVideoSpeakers'}):
+class UpdateAppInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'wilderness_writes_open': 'wildernessWritesOpen', 'replay_logging_enabled': 'replayLoggingEnabled', 'replay_logging_records_media': 'replayLoggingRecordsMedia', 'replay_logging_records_voice': 'replayLoggingRecordsVoice', 'replay_logging_records_video': 'replayLoggingRecordsVideo', 'claim_owner_keys': 'claimOwnerKeys', 'min_player_age': 'minPlayerAge', 'idle_timeout_seconds': 'idleTimeoutSeconds', 'max_voice_speakers': 'maxVoiceSpeakers', 'max_video_speakers': 'maxVideoSpeakers', 'app_state_notices': 'appStateNotices'}):
     'Input payload for updating an app. All fields are optional; only fields that are provided are changed.'
     name: str | None | UnsetType = UNSET
     description: str | None | UnsetType = UNSET
@@ -1357,6 +1407,7 @@ class UpdateAppInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'
     idle_timeout_seconds: int | None | UnsetType = UNSET
     max_voice_speakers: int | None | UnsetType = UNSET
     max_video_speakers: int | None | UnsetType = UNSET
+    app_state_notices: bool | None | UnsetType = UNSET
 
 
 class UpdateAvatarAppStateInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'avatar_id': 'avatarId'}):
@@ -1498,6 +1549,7 @@ __all__ = [
     'AppRequiredDocumentInput',
     'AssignGridOwnershipInput',
     'AssignGroupToGridInput',
+    'AssignSeatInput',
     'AuthorizeAppInput',
     'BatchActorLookupInput',
     'BeginGamePublishInput',
@@ -1568,6 +1620,7 @@ __all__ = [
     'GetVoxelListInput',
     'GrantAppAccessInput',
     'GrantGridPermissionsInput',
+    'GrantSeatPlanInput',
     'GrantTierFeatureInput',
     'ImportCrowdyStudioProjectFileInput',
     'InputLogMessageFilter',
@@ -1605,6 +1658,7 @@ __all__ = [
     'SaveCrowdyStudioProjectFilesInput',
     'SaveCrowdyStudioProjectInput',
     'SaveCrowdyStudioProjectMetadataInput',
+    'SeatOfPlanInput',
     'SetAllowancePoolInput',
     'SetAppClientSettingsInput',
     'SetAppReservedThroughputInput',
@@ -1634,7 +1688,10 @@ __all__ = [
     'SetPlayerTrialPoolInput',
     'SetQuotaInput',
     'SetRateCardInput',
+    'SetSeatPlanRevokedInput',
     'SetTeamPolicyInput',
+    'SetTebexSeatPackageInput',
+    'SetTebexSeatsInput',
     'SetTerritoryPolicyInput',
     'SignInWithMinecraftInput',
     'SingleActorMessageInput',
