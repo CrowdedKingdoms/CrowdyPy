@@ -20,7 +20,9 @@ CrowdyJS's and CrowdyCPP's fleet suites read):
 Optional: ``CROWDY_FLEET_HUB_APP_ID`` (also connect to hubs as the server, with
 ``CROWDY_FLEET_HUB_NODE_TYPE``, ``CROWDY_FLEET_HUB_KEY`` and ``CROWDY_FLEET_HUB_METHOD``, and
 with ``CROWDY_FLEET_HUB_ORG_TOKEN`` when the hub's app takes another org token than the
-session's), and ``CROWDY_FLEET_CHUNK`` (where the players stand, ``7200,7200,7200`` unless
+session's; ``CROWDY_FLEET_HUB_VOUCH=1`` also shows a player's pass there, which needs hub
+servers on ck-exec 0.27.0, and ``CROWDY_FLEET_HUB_REQUIRES_PASS=1`` says the hub app's
+setting is on, so a call for a player before the vouch must be refused), and ``CROWDY_FLEET_CHUNK`` (where the players stand, ``7200,7200,7200`` unless
 set).
 
 What it leaves on the tier: four managed players, ``crowdypy-fleet-e2e-0`` to ``-3``, which
@@ -47,6 +49,7 @@ import httpx
 import pytest
 
 import crowdypy
+from crowdypy.domains.exec import CrowdyExecError
 from crowdypy.errors import CrowdyGraphQLError, fleet_session_not_found_of
 from crowdypy.fleet import (
     AsyncFleetSession,
@@ -445,8 +448,34 @@ async def test_fleet_sessions_on_a_tier() -> None:
             assert hubs.is_server
             assert not hubs.last_connect_failure().failed()
             await hubs.call(node_type, key, method)
-            await hubs.call_as(staying.user_id, node_type, key, method)
             hub_step = f"ran ({node_type} / {key} / {method})"
+            vouching = _env("CROWDY_FLEET_HUB_VOUCH") == "1"
+            if _env("CROWDY_FLEET_HUB_REQUIRES_PASS") == "1":
+                # The hub app takes a call for a player only with the player's pass, and
+                # this connection has shown none.
+                with pytest.raises(CrowdyExecError) as needs:
+                    await hubs.call_as(staying.user_id, node_type, key, method)
+                assert needs.value.pass_required()
+                hub_step += ", a call without a pass refused"
+            elif not vouching:
+                await hubs.call_as(staying.user_id, node_type, key, method)
+            if vouching:
+                # 10b. The player pass (0.43.0). Opt-in, because a hub server before ck-exec
+                # 0.27.0 ends a session that vouches. The pass is asked for with the
+                # player's own token, as a server that was handed the token would.
+                player_api = crowdypy.AsyncCrowdyClient(http_url=api_url, http_client=http)
+                player_api.set_token(staying.token)
+                held = await player_api.portal.player_pass()
+                player_api.set_token(None)
+                assert held.pass_ is not None, "hubs are set up, so the query answers a pass"
+                # Another player's pass is not taken, and the refusal is a reply.
+                wrong = await hubs.vouch(players[0].user_id, held.pass_)
+                assert not wrong.ok
+                assert wrong.pass_invalid()
+                taken = await hubs.vouch(staying.user_id, held.pass_)
+                assert taken.ok
+                await hubs.call_as(staying.user_id, node_type, key, method)
+                hub_step += ", vouched and called for the player"
         else:
             hub_step = "not run (CROWDY_FLEET_HUB_APP_ID is not set)"
         print(f"fleet e2e: the hub step {hub_step}")

@@ -1,12 +1,12 @@
 {
   "name": "crowdycpp-maintainer-tools",
-  "version": "0.96.1",
+  "version": "0.98.1",
   "private": true,
   "type": "module",
   "description": "Offline parity and schema maintenance tools for CrowdyCPP",
   "crowdyjsParityTarget": {
-    "version": "18.42.0",
-    "commit": "16b145d06b5653d64299238211a88e37141f7269"
+    "version": "18.44.1",
+    "commit": "754c823e573a96983f5e1704242a406c9db2abd4"
   },
   "scripts": {
     "codegen": "node scripts/codegen.mjs",
@@ -29,8 +29,8 @@
   },
   "publishedSchemaSnapshot": {
     "url": "https://docs.crowdedkingdoms.com/schema/application-api.graphql",
-    "sourceBlob": "d6f99ed7fa7222b285098e72356e4ce825e51441",
-    "snapshotSha256": "f089dccb9775f077541604018f59fbd83c50db2a31ecba4c7e58a31fc617eebe",
-    "syncedAt": "2026-12-02T03:32:43.912Z"
+    "sourceBlob": "b58069295fcc6d612d0a70acbe277ee3c88a20e8",
+    "snapshotSha256": "53c9bf577370fc3d313926c8b4cd10eefac61cb60d5a1f7e3370a26d855f520a",
+    "syncedAt": "2026-12-06T22:01:29.562Z"
   }
 }

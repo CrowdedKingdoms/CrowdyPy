@@ -309,6 +309,10 @@ class CurlWebSocketConnection final
                      std::max<long>(0, request_.connectTimeoutMs));
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "ws,wss");
+    // No redirect is followed: libcurl's default, said all the same. The URL of a hub
+    // connection ends in its connect token, and a redirect would send it wherever a
+    // Location header says. A 3xx to the upgrade is a refused handshake (httpStatus).
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     // libcurl's defaults, said all the same, as the HTTP transport says them: what a
     // socket that carries the bearer trusts does not rest on a default.
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -623,5 +627,7 @@ std::shared_ptr<IWebSocketTransport> makeCurlWebSocketTransport() {
 bool curlWebSocketTransportAvailable() noexcept {
   return runtimeHasWebSockets();
 }
+
+bool curlWebSocketTransportBuilt() noexcept { return true; }
 
 }  // namespace crowdy::graphql

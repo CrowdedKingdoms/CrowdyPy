@@ -31,6 +31,23 @@ constexpr std::uint8_t kCarryResultRow = static_cast<std::uint8_t>(wire::Message
 constexpr std::uint8_t kReleasedRow = static_cast<std::uint8_t>(wire::MessageType::FleetReleased);
 constexpr std::uint8_t kSessionReleasedRow =
     static_cast<std::uint8_t>(wire::MessageType::CommandSessionReleased);
+/// The row type of a notice that something about a carried player changed
+/// (FleetHandlers::playerChanged): the wire's FLEET_PLAYER_CHANGED, 61.
+constexpr std::uint8_t kPlayerChangedRow =
+    static_cast<std::uint8_t>(wire::MessageType::FleetPlayerChanged);
+
+/// The fourth extra of a named-refusal row (kSendRefusedRow): what the session knows of the
+/// refused send, as bits, with the refused message's type in the second byte when it can
+/// tell.
+constexpr std::int64_t kRefusedNamed = 1;
+constexpr std::int64_t kRefusedCarried = 2;
+constexpr std::int64_t kRefusedHeartbeat = 4;
+constexpr std::int64_t kRefusedHasType = 8;
+constexpr int kRefusedTypeShift = 8;
+/// The second extra of an error row: bit 0 says the frame verified, bit 1 that it was the
+/// 11-byte form and verified, so it says what the refused message was sent for.
+constexpr std::int64_t kErrorVerified = 1;
+constexpr std::int64_t kErrorNamed = 2;
 
 /// Events in columns, as a player's connection has them (Rows), and for each row the carried
 /// players it is for: `listed` is 1 when the notification arrived inside a FLEET_DELIVERY,
@@ -39,10 +56,12 @@ constexpr std::uint8_t kSessionReleasedRow =
 ///
 /// What `extra` holds for the session's own rows: a carry result (playerGameTokenId, userId,
 /// status, wireStatus), a release (playerGameTokenId, userId, reason, wireReason), a session
-/// release (reason, wireReason), a named refusal (playerGameTokenId, userId, code) with the
-/// refused send's sequence, an error (code, verified, keepalive), a status row (state), and a
-/// not-present report or its end (verified, playerGameTokenId, the end's reason or 0) with
-/// the actor, the chunk and the first refused keepalive's sequence in their own columns.
+/// release (reason, wireReason), a named refusal (playerGameTokenId, userId, code, the
+/// kRefused bits) with the refused send's sequence, an error (code, the kError bits,
+/// keepalive, the id a verified named refusal carries or 0), a player-changed notice
+/// (playerGameTokenId, userId, the `what` byte), a status row (state), and a not-present
+/// report or its end (verified, playerGameTokenId, the end's reason or 0) with the actor,
+/// the chunk and the first refused keepalive's sequence in their own columns.
 struct FleetRows {
   Rows rows;
   std::vector<std::uint8_t> listed;
@@ -81,8 +100,15 @@ struct FleetRows {
     close(FleetRecipients{});
   }
 
+  /// An error frame. `named` is true only for a refusal that verified, so the id is read
+  /// from nothing else.
   void error(const replication::GenericError& e) {
-    rows.error(e);
+    rows.push(static_cast<std::uint8_t>(wire::MessageType::GenericError), 0, {}, nullptr, 0,
+              e.sequence,
+              {static_cast<std::int64_t>(e.code),
+               (e.verified ? kErrorVerified : 0) | (e.named ? kErrorNamed : 0),
+               e.keepalive ? 1 : 0, e.named ? e.playerGameTokenId : 0},
+              {});
     close(FleetRecipients{});
   }
 
@@ -133,6 +159,8 @@ struct FleetOptions {
   std::int64_t advertiseIntervalMs = 15 * 1000;
   bool ownMediaEcho = false;
   bool fleetOwnState = false;
+  bool namedRefusals = true;
+  bool playerNotices = true;
   std::int64_t silenceTimeoutMs = replication::kFleetSilenceTimeoutMs;
   int carryResendMs = 250;
   int carryTimeoutMs = 5000;
@@ -178,6 +206,8 @@ class PyFleetSession {
     config.token = fleet_token(token, gameTokenId, expiresAtMs);
     config.server = server_arg(ip4, ip6, clientPort);
     config.fleetOwnState = options.fleetOwnState;
+    config.namedRefusals = options.namedRefusals;
+    config.playerNotices = options.playerNotices;
     config.carryResendMs = options.carryResendMs;
     config.carryTimeoutMs = options.carryTimeoutMs;
     config.carriesPerSecond = options.carriesPerSecond;
@@ -281,6 +311,18 @@ class PyFleetSession {
     fleet_->setFleetOwnState(on);
   }
   bool fleetOwnState() const { return fleet_->fleetOwnState(); }
+
+  void setNamedRefusals(bool on) {
+    nb::gil_scoped_release release;
+    fleet_->setNamedRefusals(on);
+  }
+  bool namedRefusals() const { return fleet_->namedRefusals(); }
+
+  void setPlayerNotices(bool on) {
+    nb::gil_scoped_release release;
+    fleet_->setPlayerNotices(on);
+  }
+  bool playerNotices() const { return fleet_->playerNotices(); }
 
   void setOwnMediaEcho(bool on) {
     nb::gil_scoped_release release;
@@ -624,6 +666,12 @@ class PyFleetSession {
     d["replaced_id_frames"] = s.replacedIdFrames;
     d["session_releases"] = s.sessionReleases;
     d["send_refusals_named"] = s.sendRefusalsNamed;
+    d["named_refusals_received"] = s.namedRefusalsReceived;
+    d["send_refusals_not_carried"] = s.sendRefusalsNotCarried;
+    d["own_sends_refused"] = s.ownSendsRefused;
+    d["player_notices_received"] = s.playerNoticesReceived;
+    d["player_notices_ignored"] = s.playerNoticesIgnored;
+    d["send_records_dropped"] = s.sendRecordsDropped;
     d["carries_refused_table_full"] = s.carriesRefusedTableFull;
     return d;
   }
@@ -689,8 +737,17 @@ class PyFleetSession {
       rows_.presence(report, static_cast<std::uint8_t>(end));
     };
     h.sendRefused = [this](const replication::FleetSendRefused& r) {
+      std::int64_t known = (r.named ? kRefusedNamed : 0) | (r.carried ? kRefusedCarried : 0) |
+                           (r.heartbeat ? kRefusedHeartbeat : 0);
+      if (r.messageType)
+        known |= kRefusedHasType |
+                 (static_cast<std::int64_t>(static_cast<std::uint8_t>(*r.messageType))
+                  << kRefusedTypeShift);
       rows_.own(kSendRefusedRow, r.sequence,
-                {r.playerGameTokenId, r.userId, static_cast<std::int64_t>(r.code), 0});
+                {r.playerGameTokenId, r.userId, static_cast<std::int64_t>(r.code), known});
+    };
+    h.playerChanged = [this](const replication::FleetPlayerChanged& c) {
+      rows_.own(kPlayerChangedRow, 0, {c.playerGameTokenId, c.userId, c.what.raw, 0});
     };
     h.sessionReleased = [this](const replication::FleetSessionReleased& r) {
       rows_.own(kSessionReleasedRow, 0,
@@ -727,6 +784,14 @@ void register_fleet(nb::module_& m) {
   m.attr("FLEET_CARRY_RESULT_ROW") = kCarryResultRow;
   m.attr("FLEET_RELEASED_ROW") = kReleasedRow;
   m.attr("FLEET_SESSION_RELEASED_ROW") = kSessionReleasedRow;
+  m.attr("FLEET_PLAYER_CHANGED_ROW") = kPlayerChangedRow;
+  m.attr("FLEET_REFUSED_NAMED") = kRefusedNamed;
+  m.attr("FLEET_REFUSED_CARRIED") = kRefusedCarried;
+  m.attr("FLEET_REFUSED_HEARTBEAT") = kRefusedHeartbeat;
+  m.attr("FLEET_REFUSED_HAS_TYPE") = kRefusedHasType;
+  m.attr("FLEET_REFUSED_TYPE_SHIFT") = kRefusedTypeShift;
+  m.attr("FLEET_ERROR_VERIFIED") = kErrorVerified;
+  m.attr("FLEET_ERROR_NAMED") = kErrorNamed;
   m.attr("FLEET_CARRY_TIMED_OUT") = static_cast<int>(replication::FleetCarryStatus::TimedOut);
   m.attr("FLEET_CARRY_REFUSED") = static_cast<int>(replication::FleetCarryStatus::Refused);
   m.attr("FLEET_CARRY_TABLE_FULL") = static_cast<int>(replication::FleetCarryStatus::TableFull);
@@ -782,7 +847,7 @@ void register_fleet(nb::module_& m) {
              bool fleetOwnState, std::int64_t silenceTimeoutMs, int carryResendMs,
              int carryTimeoutMs, int carriesPerSecond, int carryBurst, std::size_t ringCapacity,
              int recvBuffer, int sendBuffer, bool bundleSends, int bundleWindowMs,
-             int maxPlayers) {
+             int maxPlayers, bool namedRefusals, bool playerNotices) {
             FleetOptions o;
             o.appId = appId;
             o.manualPump = manualPump;
@@ -802,6 +867,8 @@ void register_fleet(nb::module_& m) {
             o.bundleSends = bundleSends;
             o.bundleWindowMs = bundleWindowMs;
             o.maxPlayers = maxPlayers;
+            o.namedRefusals = namedRefusals;
+            o.playerNotices = playerNotices;
             new (self) PyFleetSession(o, token, gameTokenId, expiresAtMs, ip4, ip6, clientPort);
           },
           nb::arg("app_id"), nb::arg("token"), nb::arg("game_token_id"),
@@ -814,7 +881,8 @@ void register_fleet(nb::module_& m) {
           nb::arg("carries_per_second") = 50, nb::arg("carry_burst") = 32,
           nb::arg("ring_capacity") = 4096, nb::arg("socket_recv_buffer_bytes") = 1 << 20,
           nb::arg("socket_send_buffer_bytes") = 1 << 20, nb::arg("bundle_sends") = true,
-          nb::arg("bundle_window_ms") = 1, nb::arg("max_players") = 0)
+          nb::arg("bundle_window_ms") = 1, nb::arg("max_players") = 0,
+          nb::arg("named_refusals") = true, nb::arg("player_notices") = true)
       .def("open", &PyFleetSession::open)
       .def("close", &PyFleetSession::close)
       .def_prop_ro("state", &PyFleetSession::state)
@@ -836,6 +904,10 @@ void register_fleet(nb::module_& m) {
       .def("refresh_due", &PyFleetSession::refreshDue)
       .def("set_fleet_own_state", &PyFleetSession::setFleetOwnState, nb::arg("on"))
       .def_prop_ro("fleet_own_state", &PyFleetSession::fleetOwnState)
+      .def("set_named_refusals", &PyFleetSession::setNamedRefusals, nb::arg("on"))
+      .def_prop_ro("named_refusals", &PyFleetSession::namedRefusals)
+      .def("set_player_notices", &PyFleetSession::setPlayerNotices, nb::arg("on"))
+      .def_prop_ro("player_notices", &PyFleetSession::playerNotices)
       .def("set_own_media_echo", &PyFleetSession::setOwnMediaEcho, nb::arg("on"))
       .def("carry", &PyFleetSession::carry, nb::arg("token"), nb::arg("game_token_id"),
            nb::arg("replaces") = 0)

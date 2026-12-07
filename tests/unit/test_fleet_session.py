@@ -897,7 +897,18 @@ def test_a_refusal_says_whether_it_was_verified_and_changes_nothing(server: Fake
             True,
         )
         (refused,) = seen.of("send_refused")[0]
-        assert refused == FleetSendRefused(PLAYER_ID, USER_ID, sequence, ErrorCode.TOKEN_EXPIRED)
+        # A three-byte refusal names nobody: the session worked the player out from the
+        # sequence number, as through 0.43.0, and says so (`named` false).
+        assert refused == FleetSendRefused(
+            PLAYER_ID,
+            USER_ID,
+            sequence,
+            ErrorCode.TOKEN_EXPIRED,
+            named=False,
+            carried=True,
+            heartbeat=False,
+            message_type=MessageType.CLIENT_TEXT_PACKET,
+        )
         assert refused.player_token_expired
         assert fleet.stats()["send_refusals_named"] == 1
 
@@ -1202,17 +1213,20 @@ def test_the_session_follows_capability_changes(server: FakeServer) -> None:
     fleet.connect()
     try:
         flags, _ = read_capabilities(server.recv())
+        # The two requests of realtime servers v0.52.0 are on unless switched off (0.44.0).
         assert (
             flags
             == wire.ClientCapability.BUNDLE_SIGNED
             | wire.ClientCapability.BOUND_CONTROL
             | wire.ClientCapability.FLEET_OWN_STATE
+            | wire.ClientCapability.FLEET_NAMED_REFUSAL
+            | wire.ClientCapability.FLEET_PLAYER_NOTICES
         )
         poll_until(fleet, lambda: fleet.state == ConnState.CONNECTED)
         fleet.set_fleet_own_state(False)
-        assert read_capabilities(server.recv())[0] == 0b0011
+        assert read_capabilities(server.recv())[0] == 0b110011
         fleet.set_own_media_echo(True)
-        assert read_capabilities(server.recv())[0] == 0b0111
+        assert read_capabilities(server.recv())[0] == 0b110111
         fleet.set_own_media_echo(True)  # no change: nothing is sent
         server.expect_nothing()
     finally:

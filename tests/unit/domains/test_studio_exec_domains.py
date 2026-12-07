@@ -156,6 +156,8 @@ PORTED: dict[type, set[str]] = {
         "endpoint_stats",
         "status",
         "org_compute_ceiling",
+        "call_as_policy",
+        "set_call_as_policy",
         "activate_version",
         "set_enabled",
         "restart_type",
@@ -1391,6 +1393,16 @@ async def test_operating_an_app_passes_arguments_and_maps_results(
         "epoch": 3,
         "sinceMs": 5,
         "heldBack": None,
+        # What Application API v2.97.0 and ck-exec 0.28.0 answer (0.44.0).
+        "heldBackSince": None,
+        "startFailures": 0,
+        "nextStartAt": None,
+        "erasuresWaiting": 0,
+        "lastStartFuel": 1200.0,
+        "lastStartFuelLimit": 5000000.0,
+        "lastSnapshotFuel": None,
+        "lastSnapshotBytes": 512,
+        "fuelPerCall": 5000000.0,
         "orphaned": True,
     }
     # A manager older than ck-exec 0.19 leaves `orphaned` out.
@@ -1458,7 +1470,8 @@ async def test_operating_an_app_passes_arguments_and_maps_results(
         await exec_api.endpoint_stats("77", node_type="arena", since_minutes=30)
     ) == [stat]
     status = await exec_api.status("77")
-    assert msgspec.to_builtins(status) == APP_STATUS
+    # `heldBack` is None from a manager older than ck-exec 0.28 (0.44.0).
+    assert msgspec.to_builtins(status) == {**APP_STATUS, "heldBack": None}
     assert await exec_api.activate_version("77", 1) == status
     assert await exec_api.set_enabled("77", False, "bare") == status
     await exec_api.set_enabled("77", True)
