@@ -120,13 +120,13 @@ environment = { OPENSSL_ROOT_DIR = "C:/vcpkg/installed/x64-windows-static-md" }
 
 [tool.crowdypy.crowdyjs]
 version = "18.44.1"
-commit = "16a4504be08e4fe706a3b812bbbfcad2f01eb882"
+commit = "e81e294e222e872ac9821bbdc22850979e45bc1f"
 
 [tool.crowdypy.crowdycpp]
 version = "0.98.1"
 tag = "release/0.98.1"
-commit = "6b73b194dcc0c83f5c86cf9ed4ed1c56323dd691"
-tree-sha256 = "b4b3facec9169c07b590e19edaa4a42f1ddb6f18ede6e42d80817cca24551989"
+commit = "54149cd3b6bc72799a3b16ef02e9a15be5716d91"
+tree-sha256 = "c0cf62444acd530f9cce51445a19beff1d74995333210c4a78eeafcb11dcb68c"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
 # scripts/schema_sync.py, which records these hashes and re-derives them in CI.
