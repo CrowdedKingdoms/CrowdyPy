@@ -2,7 +2,7 @@
   "fixtureVersion": 1,
   "crowdyJs": {
     "version": "18.44.1",
-    "commit": "754c823e573a96983f5e1704242a406c9db2abd4"
+    "commit": "4f8f759ab860b280e2842611e240ab4888220e3b"
   },
   "storageKey": "ck:crowdy-studio:layout:v1",
   "paneIds": [
