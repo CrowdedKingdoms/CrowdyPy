@@ -40,7 +40,7 @@ from crowdypy.errors import (
     retry_wait_ms,
 )
 from crowdypy.estate import same_estate_hosts, why_host_not_plain
-from crowdypy.utils import bigint, decode_base64, encode_base64
+from crowdypy.utils import bigint, decode_base64, encode_base64, redacted_rich_repr
 
 if TYPE_CHECKING:
     from crowdypy.exec_gateway import AsyncExecConnection
@@ -48,17 +48,23 @@ if TYPE_CHECKING:
 __all__ = [
     "EXEC_CLIENT_ABI_IMPORTS",
     "EXEC_CLIENT_ABI_VERSION",
+    "EXEC_PASS_INVALID",
+    "EXEC_PASS_REQUIRED",
+    "EXEC_START_FAILED",
     "EXEC_STATUSES",
     "CrowdyExecError",
     "ExecAPI",
     "ExecAppStatus",
     "ExecBuild",
     "ExecBuildArtifact",
+    "ExecCallAsPolicy",
     "ExecCrate",
     "ExecDeployResult",
     "ExecEndpoint",
     "ExecEndpointStat",
     "ExecGridClientMod",
+    "ExecHeldBack",
+    "ExecHeldBackInstance",
     "ExecInstance",
     "ExecLogLine",
     "ExecMod",
@@ -151,6 +157,19 @@ def is_name_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(name, str) for name in value)
 
 
+#: How a ``Denied`` reply's text starts, before ``": "``, when a call for a player needs the
+#: player's pass.
+EXEC_PASS_REQUIRED: Final = "PASS_REQUIRED"
+#: How a ``Denied`` reply's text starts, before ``": "``, when a pass that was shown was not
+#: taken.
+EXEC_PASS_INVALID: Final = "PASS_INVALID"
+#: How an ``Unavailable`` reply starts, before ``": "``, when the hub called did not start
+#: because its own code failed its start (ck-exec 0.28.0): its ``spawn`` or ``load``
+#: returned an error, trapped, ran out of fuel or time, or its module could not be loaded.
+#: The reason follows the colon, and may change: match the code.
+EXEC_START_FAILED: Final = "START_FAILED"
+
+
 def _retry_in_ms(digits: str) -> int:
     """A gateway's "retry in N ms" as the SDK waits on it. Past the ceiling the digits only
     say "longer", so a number too long to read is the ceiling."""
@@ -169,6 +188,12 @@ class CrowdyExecError(CrowdyError):
     (120 calls per 10 s per player and app on a host) as ``Busy`` with a message starting
     ``rate limited``: ``rate_limited`` is then true and ``retry_after_ms`` says how long to
     wait. Calling again sooner is refused again and does not shorten the wait.
+
+    One ``Unavailable`` is the app's own and is not worth calling again at once (ck-exec
+    0.28.0): ``start_failed``, a hub whose start failed in its own code and that the
+    platform is holding back. Every other ``Unavailable`` is the platform's (a hub being
+    placed, an app at its limit, no host, a connection that closed) and is worth calling
+    again shortly.
     """
 
     def __init__(
@@ -186,6 +211,37 @@ class CrowdyExecError(CrowdyError):
         #: never below 0 or above ``MAX_RETRY_AFTER_WAIT_MS`` (30 s), whatever the gateway's
         #: text said.
         self.retry_after_ms: int | None = _retry_in_ms(retry_in.group(1)) if retry_in else None
+        #: ``Unavailable`` with a message that starts ``START_FAILED: `` (0.44.0, ck-exec
+        #: 0.28.0): the hub called did not start because its own start failed, in the app's
+        #: code or its saved state, and the platform is holding it back. **Calling again at
+        #: once does not help:** no start is tried before the hold ends, and each failed
+        #: start makes the hold longer. It starts again once its code or its saved state
+        #: lets it: deploying a version that changes the node type, or
+        #: ``exec.restart_type``, ends the hold at once. ``exec.status(app_id).held_back``
+        #: and ``exec.instances(app_id, held_back=True)`` say which hubs are held back,
+        #: why, and when each is tried next (``next_start_at``).
+        #:
+        #: The message after the code says why, and may change. ``retryable`` stays true,
+        #: as for every ``Unavailable``: a later call can succeed once the hub starts. The
+        #: SDK itself never sends a call again for this refusal.
+        self.start_failed: bool = status == "Unavailable" and message.startswith(
+            f"{EXEC_START_FAILED}: "
+        )
+        self._reason = message
+
+    def pass_required(self) -> bool:
+        """The app takes a call for a player only with the player's pass (0.43.0, ck-exec
+        0.27.0): a ``Denied`` reply whose text starts ``PASS_REQUIRED: ``. The connection has
+        no live pass for the player a ``call_as`` named. Show the player's pass with
+        ``vouch(player, pass_)``, then call again."""
+        return self.status == "Denied" and self._reason.startswith(f"{EXEC_PASS_REQUIRED}: ")
+
+    def pass_invalid(self) -> bool:
+        """A pass was not taken (0.43.0, ck-exec 0.27.0): a ``Denied`` reply whose text
+        starts ``PASS_INVALID: ``. The pass expired, or it is for another player, another app
+        or another organization, or it is no pass at all. Showing the same pass again is
+        refused again: get the player's current one."""
+        return self.status == "Denied" and self._reason.startswith(f"{EXEC_PASS_INVALID}: ")
 
 
 class ExecEndpoint(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -207,9 +263,18 @@ class ExecEndpoint(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
             f"expires_at={self.expires_at!r}, token=<redacted>)"
         )
 
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("token",))
+
 
 class ExecLogLine(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
-    """One guest log line (``ctx.log``); ``level`` is 0 error, 1 warn, 2 info, 3 debug.
+    """One log line of an app's instances: a line its code logged (``ctx.log``), or one the
+    platform wrote about an instance (ck-exec 0.28.0: an error line starting
+    ``START_FAILED: `` when an instance's start fails in the app's own code, at the first
+    failure and then now and then while it keeps failing; an info line when it starts
+    again; an error line for a crash loop; a warning when a start or a snapshot used most
+    of its fuel). A platform line carries the instance's node type and key and no flow.
+    ``level`` is 0 error, 1 warn, 2 info, 3 debug.
 
     ``flow`` is the call it was written in (32 lowercase hex digits, shared by everything
     that call caused, on any host), or ``None`` outside a call; pass it as ``flow`` to
@@ -233,6 +298,26 @@ class ExecInstance(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     or a rollback dropped the type and stopped the instance, which keeps its saved state
     for a version that deploys the type again. It is ``None`` from a manager older than
     ck-exec 0.19.
+
+    **Held back (0.44.0, Application API v2.97.0, ck-exec 0.28.0).** ``held_back`` is why
+    the platform is holding the instance back, or ``None`` when it is not: its start
+    failed, or it crashes in a loop. A reason that starts ``START_FAILED: `` is a start
+    that failed in the app's own code or saved state; its callers are answered
+    ``Unavailable`` with that reason (:attr:`CrowdyExecError.start_failed`). With it:
+    ``held_back_since`` (since when it has been failing), ``start_failures`` (how many
+    starts of it failed in a row in the app's own code; 0 for an instance that starts),
+    ``next_start_at`` (the earliest time its next start is tried, when something next asks
+    for it; a deploy that changes the node type, or :meth:`ExecAPI.restart_type`, ends the
+    wait) and ``erasures_waiting`` (how many deleted players' erasures wait on it; they
+    stay open until it starts).
+
+    **What a start and a snapshot cost.** ``last_start_fuel`` is the fuel its last start
+    used, and ``last_start_fuel_limit`` the fuel that start was given: a start that needs
+    more than it is given fails. ``last_snapshot_fuel`` is the fuel its last stored
+    snapshot took, which has ``fuel_per_call`` to spend, and ``last_snapshot_bytes`` the
+    size of the snapshot its next start loads. Each of these fields is ``None`` from a
+    manager older than ck-exec 0.28, and the fuel figures are ``None`` until the instance
+    has started, or stored a snapshot, since the execution manager last changed leader.
     """
 
     instance_id: str
@@ -244,6 +329,15 @@ class ExecInstance(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     epoch: int
     since_ms: float
     held_back: str | None = None
+    held_back_since: str | None = None
+    start_failures: int | None = None
+    next_start_at: str | None = None
+    erasures_waiting: int | None = None
+    last_start_fuel: float | None = None
+    last_start_fuel_limit: float | None = None
+    last_snapshot_fuel: float | None = None
+    last_snapshot_bytes: int | None = None
+    fuel_per_call: float | None = None
     orphaned: bool | None = None
 
 
@@ -284,6 +378,34 @@ class ExecEndpointStat(msgspec.Struct, rename="camel", frozen=True, kw_only=True
     last_minute: str
 
 
+class ExecHeldBackInstance(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    """One instance the platform is holding back, as :class:`ExecHeldBack` lists it."""
+
+    instance_id: str
+    node_type: str
+    key: str
+    #: Why, as :attr:`ExecInstance.held_back` says it.
+    reason: str | None = None
+    #: Since when it has been failing.
+    since: str | None = None
+    start_failures: int | None = None
+    #: The earliest time its next start is tried.
+    next_start_at: str | None = None
+
+
+class ExecHeldBack(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    """The instances of an app that the platform is holding back because their start failed
+    or they crash in a loop (:attr:`ExecAppStatus.held_back`). :meth:`ExecAPI.instances`
+    with ``held_back=True`` lists every one."""
+
+    #: How many are held back now.
+    count: int
+    #: How many deleted players' erasures wait on one of them.
+    erasures_waiting: int | None = None
+    #: The first few of them.
+    instances: list[ExecHeldBackInstance] = []
+
+
 class ExecAppStatus(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     """An app's active version, kill switches, pause and placement limits in this datacenter.
 
@@ -294,6 +416,12 @@ class ExecAppStatus(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     limit); ``instance_limit`` is the instance limit in force, and ``instances`` /
     ``reserved_mb`` what is placed now, mods included (``None`` from a manager older than
     ck-exec 0.15).
+
+    ``held_back`` (0.44.0, Application API v2.97.0, ck-exec 0.28.0) is on the answer of
+    :meth:`ExecAPI.status` alone: the instances the platform is holding back
+    (:class:`ExecHeldBack`). A ``count`` of 0 means none is. It is ``None`` from a manager
+    older than ck-exec 0.28, and on the answers of :meth:`ExecAPI.activate_version` and
+    :meth:`ExecAPI.set_enabled`, which do not ask for it.
     """
 
     active_version: int | None = None
@@ -306,6 +434,18 @@ class ExecAppStatus(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     instance_limit: int | None = None
     instances: int | None = None
     reserved_mb: int | None = None
+    held_back: ExecHeldBack | None = None
+
+
+class ExecCallAsPolicy(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    """An app's choice of whether a hub call a game server makes for a player needs that
+    player's pass (:meth:`ExecAPI.call_as_policy`)."""
+
+    app_id: str
+    #: True when a ``call_as`` passes only for a player whose pass the server has shown on
+    #: its connection (``vouch``). False for an app that has not chosen, and for an app with
+    #: no hubs deployed.
+    requires_pass: bool
 
 
 class OrgComputeCeiling(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -906,13 +1046,41 @@ class ExecAPI(Domain):
         )
         return msgspec.convert(rows, list[ExecLogLine])
 
-    async def instances(self, app_id: str | int) -> list[ExecInstance]:
-        """What the execution manager has placed for the app.
+    async def instances(
+        self,
+        app_id: str | int,
+        *,
+        held_back: bool | None = None,
+        node_type: str | None = None,
+        key: str | None = None,
+    ) -> list[ExecInstance]:
+        """What the execution manager has placed for the app: its instances, each with its
+        phase and host, whether the platform is holding it back and why, and what its last
+        start and its last snapshot used of their fuel (:class:`ExecInstance`). Sorted by
+        node type and key. Requires ``view_compute_diagnostics``.
 
-        Each instance says whether it is ``orphaned`` (its type no longer deployed), which
-        needs Game API v2.58.0. Requires ``view_compute_diagnostics``.
+        Without a filter it lists every instance. ``held_back=True`` lists only what is
+        wrong: an instance whose start failed, or that crashes in a loop (``False``: only
+        those the platform is not holding back). ``node_type`` (a type of the manifest, or
+        a mod as ``mod:<name>``) and ``key`` (with ``node_type``, the one instance at that
+        address; the root hub's key is the empty string) narrow it to one node type or one
+        instance, so an app with thousands of instances is not read whole to find one.
+
+        **From 0.44.0 it needs Application API v2.97.0,** with or without a filter: it
+        selects the new fields, which an earlier API refuses (HTTP 400). The fields
+        themselves need hub servers on ck-exec 0.28.0 and are ``None`` before it.
         """
-        rows = await self._request(ops.EXEC_INSTANCES, {"appId": bigint(app_id)})
+        rows = await self._request(
+            ops.EXEC_INSTANCES,
+            omit_none(
+                {
+                    "appId": bigint(app_id),
+                    "heldBack": held_back,
+                    "nodeType": node_type,
+                    "key": key,
+                }
+            ),
+        )
         return msgspec.convert(rows, list[ExecInstance])
 
     async def versions(self, app_id: str | int) -> list[ExecVersion]:
@@ -951,7 +1119,15 @@ class ExecAPI(Domain):
         return msgspec.convert(rows, list[ExecEndpointStat])
 
     async def status(self, app_id: str | int) -> ExecAppStatus:
-        """The active version and the switches. Requires ``view_compute_diagnostics``."""
+        """The active version and the switches, and ``held_back``: how many of the app's
+        instances the platform is holding back because their start failed or they crash in
+        a loop, with the first few (:class:`ExecHeldBack`). Read it at the start of a run:
+        a hub that cannot start is down until its code or its saved state changes, and
+        calling it again does not help. Requires ``view_compute_diagnostics``.
+
+        **From 0.44.0 it needs Application API v2.97.0:** it selects ``heldBack``, which an
+        earlier API refuses (HTTP 400). ``held_back`` is ``None`` from hub servers before
+        ck-exec 0.28.0."""
         payload = await self._request(ops.EXEC_APP_STATUS, {"appId": bigint(app_id)})
         return msgspec.convert(payload, ExecAppStatus)
 
@@ -962,6 +1138,43 @@ class ExecAPI(Domain):
         ``view_compute_diagnostics`` on the organization."""
         payload = await self._request(ops.ORG_COMPUTE_CEILING, {"orgId": bigint(org_id)})
         return msgspec.convert(payload, OrgComputeCeiling)
+
+    async def call_as_policy(self, app_id: str | int) -> ExecCallAsPolicy:
+        """Whether a hub call the organization's game server makes for a player
+        (``call_as``) needs that player's pass (``execCallAsPolicy``; 0.43.0, Application
+        API v2.96.0). ``requires_pass`` is false for an app that has not chosen, and for an
+        app with no hubs deployed. Requires ``manage_apps`` on the app, with a person's
+        session: an org token and an app token are refused."""
+        payload = await self._request(ops.EXEC_CALL_AS_POLICY, {"appId": bigint(app_id)})
+        return msgspec.convert(payload, ExecCallAsPolicy)
+
+    async def set_call_as_policy(self, app_id: str | int, requires_pass: bool) -> ExecCallAsPolicy:
+        """Choose whether a call-as needs the player's pass (``setExecCallAsPolicy``; 0.43.0,
+        Application API v2.96.0). By default the hubs take the game server's word for the
+        player a call names. With ``requires_pass`` true a ``call_as`` is refused
+        (``CrowdyExecError.pass_required()``) unless the server has shown that player's pass
+        on its connection (``vouch``). Use it when people play the app with their own
+        Crowded Kingdoms accounts, so that holding the organization's org token is not
+        enough to act for them in the app's hubs.
+
+        **Turn it on after your servers vouch:** from then on a call for a player without a
+        pass is refused. The change reaches the hubs within about a minute and needs no
+        deploy. Requires ``manage_apps`` on the app, with a person's session: an org token
+        and an app token are refused, so a server's credential cannot switch the
+        requirement off.
+
+        Raises :class:`crowdypy.errors.CrowdyGraphQLError` with ``NOT_FOUND`` for an app with
+        no hubs deployed, and ``FEATURE_DISABLED`` when ``requires_pass`` is true and the hub
+        servers of the tier do not check passes yet (nothing is changed; false always
+        works). :class:`TypeError` before any request for a ``requires_pass`` that is not a
+        ``bool``: a value that only reads as true must not switch the requirement on."""
+        if not isinstance(requires_pass, bool):
+            raise TypeError("requires_pass is True or False")
+        payload = await self._request(
+            ops.SET_EXEC_CALL_AS_POLICY,
+            {"input": {"appId": bigint(app_id), "requiresPass": requires_pass}},
+        )
+        return msgspec.convert(payload, ExecCallAsPolicy)
 
     async def activate_version(self, app_id: str | int, version: int) -> ExecAppStatus:
         """Make an earlier version active again, a rollback.
@@ -997,7 +1210,10 @@ class ExecAPI(Domain):
 
         A deploy changes what new instances run and leaves the running ones of the types it
         keeps on their version (it stops those of a type it drops itself); this moves them
-        without switching the type off. Requires ``manage_compute``.
+        without switching the type off. It also ends the wait of the type's instances that
+        are held back (:class:`ExecInstance`): each is started at its next call, from the
+        same saved state, so restart a type whose start failed only once what made it fail
+        has changed. Requires ``manage_compute``.
         """
         payload = await self._request(
             ops.EXEC_RESTART_TYPE, {"appId": bigint(app_id), "nodeType": node_type}

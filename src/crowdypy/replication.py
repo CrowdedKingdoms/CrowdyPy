@@ -184,12 +184,31 @@ def _not_present(raw: tuple[Any, ...] | None) -> ActorNotPresent | None:
 class TokenMaterial(NamedTuple):
     """What native UDP needs from an app token: the 64-character HMAC key, the token id every
     message carries, its expiry (epoch ms, 0 = never), and whether a refresh installed it on
-    the server the connection already uses (then the socket is kept)."""
+    the server the connection already uses (then the socket is kept). Its repr never shows
+    the token."""
 
     token: str
     game_token_id: int
     expires_at_ms: int = 0
     authorized_on_current_server: bool = False
+
+    def __repr__(self) -> str:
+        return (
+            f"TokenMaterial(game_token_id={self.game_token_id!r}, "
+            f"expires_at_ms={self.expires_at_ms!r}, "
+            f"authorized_on_current_server={self.authorized_on_current_server!r}, "
+            "token=<redacted>)"
+        )
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        # A pretty printer that reads a value's fields (rich, in a log or a traceback that
+        # shows locals) is given the same: no token.
+        return [
+            ("game_token_id", self.game_token_id),
+            ("expires_at_ms", self.expires_at_ms),
+            ("authorized_on_current_server", self.authorized_on_current_server),
+            ("token", "<redacted>"),
+        ]
 
 
 class _AppToken(Protocol):
@@ -348,6 +367,37 @@ class Notification:
         through ``not_present``; a handler that reads every frame can tell the repeats by
         this."""
         return bool(self.extras[2])
+
+    @property
+    def named(self) -> bool:
+        """A generic error's, on a fleet session only (0.44.0, realtime servers v0.52.0): the
+        refusal arrived in its 11-byte form, in a frame that verified, so it says what the
+        refused message was sent for (:attr:`player_game_token_id`). False for a three-byte
+        refusal, and always false for a refusal that did not verify: anyone who can send a
+        datagram to the session's socket can write any id into 11 bytes, so the session
+        reads nothing from an unverified one and handles it exactly as the three bytes it
+        starts with. When this is true, the realtime server signed the id."""
+        return self.type == MessageType.GENERIC_ERROR and bool(self.extras[1] & 2)
+
+    @property
+    def player_game_token_id(self) -> int | None:
+        """With :attr:`named`: the game token id the refused message carried in its tail, a
+        carried player's. ``None`` when the message was the session's own (a carry, a
+        release, its capabilities, its own heartbeat), and without :attr:`named`, which says
+        nothing: read ``named`` first, or ask :attr:`names_player` and
+        :attr:`sessions_own`."""
+        return (self.extras[3] or None) if self.named else None
+
+    @property
+    def names_player(self) -> bool:
+        """The refusal names a carried player's send: ``send_refused`` or ``not_present``
+        follows for it."""
+        return self.named and self.extras[3] != 0
+
+    @property
+    def sessions_own(self) -> bool:
+        """The refusal names a message the fleet session sent under its own id."""
+        return self.named and self.extras[3] == 0
 
     @property
     def not_present(self) -> ActorNotPresent | None:
