@@ -124,8 +124,8 @@ commit = "e81e294e222e872ac9821bbdc22850979e45bc1f"
 
 [tool.crowdypy.crowdycpp]
 version = "0.98.1"
-tag = "release/0.98.1"
-commit = "54149cd3b6bc72799a3b16ef02e9a15be5716d91"
+tag = "dev/v0.98.1"
+commit = "4030d93399974aa19c7584de890b2235563b1cb0"
 tree-sha256 = "c0cf62444acd530f9cce51445a19beff1d74995333210c4a78eeafcb11dcb68c"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
