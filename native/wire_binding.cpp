@@ -199,7 +199,7 @@ std::vector<nb::bytes> split_datagram(nb::handle datagram_obj) {
   return out;
 }
 
-// ----- fleet session messages (49 to 53): protocol.hpp, namespace fleet
+// ----- fleet session messages (49 to 53, and 61): protocol.hpp, namespace fleet
 
 nb::bytes fleet_carry_proof(nb::handle player_token_obj, std::int64_t fleet_game_token_id,
                             std::int64_t player_game_token_id, std::int64_t epoch_millis) {
@@ -280,6 +280,22 @@ nb::tuple parse_fleet_released(nb::handle frame_obj) {
   return nb::make_tuple(v->playerGameTokenId, v->reason);
 }
 
+/// (player_game_token_id, what): FLEET_PLAYER_CHANGED without its HMAC, 10 bytes exactly.
+nb::tuple parse_fleet_player_changed(nb::handle frame_obj) {
+  BufferView frame(frame_obj);
+  const auto v = wire::parseFleetPlayerChanged(frame.bytes());
+  if (!v.ok()) raise(v.error(), "not a FLEET_PLAYER_CHANGED");
+  return nb::make_tuple(v->playerGameTokenId, v->what);
+}
+
+/// (sequence, code, named, player_game_token_id): a refusal in 3 or 11 bytes.
+nb::tuple parse_fleet_refusal(nb::handle frame_obj) {
+  BufferView frame(frame_obj);
+  const auto v = wire::parseFleetRefusal(frame.bytes());
+  if (!v.ok()) raise(v.error(), "not a refusal of 3 or 11 bytes");
+  return nb::make_tuple(v->sequence, static_cast<int>(v->code), v->named, v->playerGameTokenId);
+}
+
 nb::tuple parse_fleet_delivery(nb::handle frame_obj) {
   BufferView frame(frame_obj);
   const auto v = wire::parseFleetDelivery(frame.bytes());
@@ -309,6 +325,17 @@ void register_wire(nb::module_& m) {
   m.attr("CLIENT_CAPABILITY_BOUND_CONTROL") = wire::ClientCapability::kBoundControl;
   m.attr("CLIENT_CAPABILITY_OWN_MEDIA_ECHO") = wire::ClientCapability::kOwnMediaEcho;
   m.attr("CLIENT_CAPABILITY_FLEET_OWN_STATE") = wire::ClientCapability::kFleetOwnState;
+  m.attr("CLIENT_CAPABILITY_FLEET_NAMED_REFUSAL") = wire::ClientCapability::kFleetNamedRefusal;
+  m.attr("CLIENT_CAPABILITY_FLEET_PLAYER_NOTICES") = wire::ClientCapability::kFleetPlayerNotices;
+  m.attr("FLEET_PLAYER_CHANGE_GROUPS") = wire::FleetPlayerChange::kGroups;
+  m.attr("FLEET_PLAYER_CHANGE_CONTACTS") = wire::FleetPlayerChange::kContacts;
+  m.attr("FLEET_PLAYER_CHANGE_COMM") = wire::FleetPlayerChange::kComm;
+  m.attr("FLEET_PLAYER_CHANGE_APP_STATE") = wire::FleetPlayerChange::kAppState;
+  m.attr("GENERIC_ERROR_SIZE") = wire::kGenericErrorSize;
+  m.attr("NAMED_GENERIC_ERROR_SIZE") = wire::kNamedGenericErrorSize;
+  m.attr("FLEET_PLAYER_CHANGED_SIZE") = wire::fleet::kPlayerChangedSize;
+  m.attr("MESSAGE_TYPE_FLEET_PLAYER_CHANGED") =
+      static_cast<int>(wire::MessageType::FleetPlayerChanged);
   m.attr("CONTROL_NONCE_SIZE") = wire::kControlNonceSize;
   m.attr("MAX_SPEAKERS") = wire::kMaxSpeakers;
   m.attr("FLEET_MAX_RECEIVE_DATAGRAM_SIZE") = wire::fleet::kMaxReceiveDatagramSize;
@@ -356,6 +383,8 @@ void register_wire(nb::module_& m) {
   m.def("parse_fleet_carry_result", &parse_fleet_carry_result, nb::arg("frame"));
   m.def("parse_fleet_released", &parse_fleet_released, nb::arg("frame"));
   m.def("parse_fleet_delivery", &parse_fleet_delivery, nb::arg("frame"));
+  m.def("parse_fleet_player_changed", &parse_fleet_player_changed, nb::arg("frame"));
+  m.def("parse_fleet_refusal", &parse_fleet_refusal, nb::arg("frame"));
   m.def("bundle", &bundle, nb::arg("messages"));
   m.def("split_datagram", &split_datagram, nb::arg("datagram"));
 }

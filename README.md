@@ -11,6 +11,12 @@ CrowdyPy follows the [CrowdyJS](https://github.com/CrowdedKingdoms/CrowdyJS) API
 client, bound with [nanobind](https://github.com/wjakob/nanobind) and shipped inside the
 wheel. Python never touches a datagram.
 
+**v0.44.1: 0.44.0 for test and production.** No call is added or changed, and a program written for 0.44.0 runs as it is. The vendored core is CrowdyCPP 0.98.1 (0.98.0 stayed on dev), the pin is CrowdyJS 18.44.1, and `schema.gql` is the Application API's at v2.100.0. Receiving on a connection is as fast as with 0.43.0 again: 0.44.0 delivered about 7% fewer notifications a second, from one line of the vendored core's receive path, which CrowdyCPP 0.98.1 moved out of line (`benchmarks/README.md`). 0.44.0 stayed on dev, so this is the first release after 0.42.1 on test and production. It needs what 0.44.0 needs.
+
+**v0.44.0: a refused send names its player, a notice says a carried player changed, and Application API v2.97.0.** From realtime servers v0.52.0 a fleet session is sent every refusal with the carried player its send was for (`send_refused`, with `named`, `carried`, and `message_type`) and a notice when something about a carried player changed (`player_changed`). The session asks for both unless you switch them off (`named_refusals`, `player_notices`), and an earlier realtime server ignores the request. `fleet_sessions.player_changes` says when each player's teams and channels, contacts and blocks, communication settings, and app state last changed, and `fleet_sessions.read_player` reads them in one request with the player's token. `voxels.list_by_distance` answers `completeThrough`, the mark to pass as the next `since`, and still works against an Application API before v2.97.0. `exec.status` and `exec.instances` say which hubs the platform is holding back, and a call to one is refused with `start_failed`, which nothing sends again. No request and no socket follows a redirect. **From this release `voxels.count`, `usage.app_graphql_operations`, `exec.instances`, and `exec.status` need Application API v2.97.0**, and `fleet_sessions.player_changes` and `usage.org_token_operations` are new with it. Application API v2.97.0 and ck-exec 0.28.0 are on dev since December 2, 2026, and realtime servers v0.52.0 since December 3, 2026. Test and production run earlier releases, where those six calls are refused. Run live on dev on December 4, 2026. Vendors CrowdyCPP 0.98.0; schema at CrowdyJS 18.44.0. See [A refused send names its player](#a-refused-send-names-its-player), [A notice says a carried player changed](#a-notice-says-a-carried-player-changed), and [MIGRATION.md](MIGRATION.md).
+
+**v0.43.0: the player pass.** Every call that answers an app token answers the player's pass with it (`player_pass`), and `portal.player_pass()` answers one for a token in hand. A game server shows it on its hub connection with `hubs.vouch(player, pass_)`, and an app chooses with `exec.set_call_as_policy(app_id, True)` to take a call for a player only with that player's pass. A refused call reads as `pass_required()` or `pass_invalid()`. The SDK never vouches by itself: a hub server before ck-exec 0.27.0 ends a session that sends the frame. Needs Application API v2.96.0 for every call that answers an app token, because those calls now select `playerPass`, and ck-exec 0.27.0 on the hub servers for `vouch` and the setting. Both have been on dev, test, and prod since December 2, 2026. The pass is proven live on dev with CrowdyJS and CrowdyCPP, and this SDK's live suite has not run it yet. Not in this release: a sign-out does not end a pass before its expiry, 30 minutes at most. Vendors CrowdyCPP 0.97.1; schema at CrowdyJS 18.43.0. See [A call for a player can need the player's pass](#a-call-for-a-player-can-need-the-players-pass) and [MIGRATION.md](MIGRATION.md).
+
 **v0.42.1: 0.42.0 with CrowdyCPP 0.96.1 vendored.** 0.42.0 stayed on dev, and 0.42.1 is the 0.42 release for test and prod. It needs what 0.42.0 needs, and your code needs no change. One thing behaves differently: the hub gateway that `client.exec.connect` dials is refused when its host or port has a percent sign or a character outside ASCII (`crowdypy.estate.why_host_not_plain`, the check the follow rule makes). Vendors CrowdyCPP 0.96.1; schema at CrowdyJS 18.42.0. See [MIGRATION.md](MIGRATION.md).
 
 **v0.42.0: open fleet sessions are listed, recorded voxel edits are counted and removed, and a game client stays on an address that answers.** `fleet_sessions.list(org_id)` lists an organization's open fleet sessions, an admin of the organization closes any of them with `fleet_sessions.close`, and `managed_players.settings` reports `fleetSessionsOpen`. `voxels.count` counts an app's recorded voxel edits, and `voxels.delete` and `voxels.delete_until_complete` remove them; a removal is a dry run unless the input says `dryRun` false. `portal.refresh` sends a refresh again when no answer came, and the client's requests follow the address a refresh's answer names. A client built with `discovery_url` re-discovers after three requests in a row got no answer, and follows no answer onto an address it could not reach (`client.rediscover_away_from`). Needs Application API v2.95.0; the address in a refresh's answer is meant for v2.95.1 and later. Vendors CrowdyCPP 0.96.0; schema at CrowdyJS 18.42.0. See [A game client stays on an address that answers](#a-game-client-stays-on-an-address-that-answers) and [MIGRATION.md](MIGRATION.md).
@@ -387,6 +393,28 @@ An answer that names the address in use is no move for it. Both calls share the 
 addresses, and a transport you build yourself gets the same count from
 `AsyncGraphQLClient.set_unreachable_handler(handler, after_failures=3)`.
 
+### No redirect is followed
+
+The Application API answers a GraphQL request itself and never with a redirect. A redirect
+therefore comes from something between the client and the API, and following it would send
+the request, with its Bearer token and its variables, to whatever address it names. From
+0.44.0 nothing the SDK opens follows one.
+
+- **A request asks for no redirect, whatever its HTTP client does for its own requests.**
+  An `httpx` client built with `follow_redirects=True` still follows them for your own
+  calls, and the SDK's requests through it do not.
+- **A redirect answer is a `CrowdyHttpError`** whose text is
+  `crowdypy.REDIRECT_NOT_FOLLOWED`. It never says where the redirect pointed, and nothing
+  of the answer is read: not its body and not its cookies. Check the URL the client was
+  given (its scheme, host, and path).
+- **An `http_client` you supply must not follow a redirect by itself**, in a transport or a
+  hook of its own that sends the request on. The SDK refuses an answer it can tell was
+  followed (the answer names the redirects it followed, or it came from another address
+  than the request was sent to). It cannot tell every one.
+- **A subscription's socket and a hub connection follow none either.** The Bearer token of
+  a subscription and a player's pass on a hub connection go out after the socket opens, so
+  the socket opens only at the address that was dialled.
+
 ## Errors
 
 Every error is a `crowdypy.CrowdyError`. A GraphQL refusal is a `CrowdyGraphQLError` with the
@@ -411,6 +439,16 @@ too: `territory_not_supported_of` (with the `country`), `age_required_of` (give 
 `social_limit_reached_of` and `parental_consent_unavailable_of` (with the `reason`). After an
 age refusal at sign-up or at `record_player_age`, the same client is refused both for 24 hours
 whatever it sends: do not ask again.
+
+A hub call is refused `Unavailable` with `error.start_failed` true when the hub did not
+start because its own start failed, in the app's code or its saved state (0.44.0, ck-exec
+0.28.0). The platform holds such a hub back, so calling again at once starts nothing, and
+neither the connection nor the Game Kit sends the call again. `exec.status(app_id).held_back`
+counts the hubs that are held back and lists the first few, and
+`exec.instances(app_id, held_back=True)` lists every one with its reason, how many starts
+failed, and when the next is tried. Deploying a version that changes the node type, or
+`exec.restart_type`, ends the hold. Every other `Unavailable` is the platform's and is worth
+calling again shortly.
 
 A `PLATFORM_BUSY` refusal names a wait (`platform_busy_of(error).retry_after_ms`). Pass it
 through `crowdypy.retry_wait_ms` before you wait on it: the result is never below 0 or above
@@ -467,9 +505,9 @@ Voxel positions and types are the app's signed 16-bit values, and a voxel state 
 1,024 bytes (`InvalidArgument` otherwise, nothing sent). Replication server v0.37.0 echoes
 every accepted voxel edit back to its sender as a `voxel_update`.
 
-From v0.51.0, the realtime servers accept a keepalive (`send_heartbeat`) only where they
+From v0.51.0, the realtime servers accept a heartbeat (`send_heartbeat`) only where they
 would accept the player's actor update. Where the player has no `access`, the server answers
-every keepalive `UNAUTHORIZED`, tells no other player of the actor, and sends the session
+every heartbeat `UNAUTHORIZED`, tells no other player of the actor, and sends the session
 nothing of the place. The session stays connected. The connection reports the refusal once
 for each actor and place:
 
@@ -484,7 +522,7 @@ game.udp.subscribe(
 report = game.udp.connection.not_present(my_uuid)  # the report that stands, or None
 ```
 
-Keep sending keepalives at the same rate. Once access is granted, the next keepalive is
+Keep sending heartbeats at the same rate. Once access is granted, the next heartbeat is
 accepted within about 6 seconds, with no new sign-in. A world session does the same
 (`session.on("not_present", ...)`, `session.not_present()`) and records one `heartbeat`
 error for the report. The refusals that follow every few seconds reach `generic_error`
@@ -758,24 +796,28 @@ second), and idle timeout to it. Each send returns the message's sequence number
   chunk, uuid)` every 2 seconds for an actor that sends nothing else, so that it stays
   present. A heartbeat is not gameplay input and does not hold off the idle timeout.
 
-### A keepalive the server refuses is reported once
+### A heartbeat the server refuses is reported once
 
-From v0.51.0, the realtime servers accept a keepalive only where they would accept the
+From v0.51.0, the realtime servers accept a heartbeat only where they would accept the
 player's actor update. Where a carried player has no `access`, the server answers each of
-that player's keepalives `UNAUTHORIZED`.
+that player's heartbeats `UNAUTHORIZED`.
 
 - **The `not_present` handler is called once** for each player, actor, and place, with an
   `ActorNotPresent`: `player_game_token_id`, `uuid`, `chunk`, `sequence`, and `verified`.
   `fleet.not_present(player, uuid)` returns the report while it stands.
 - **The `not_present_ended` handler is called once** when the report ends, with the reason:
-  `accepted` (a keepalive there had no refusal for 3 seconds), `moved` (the player's next
-  keepalive or update named another chunk), or `stopped` (no keepalive was sent there for
+  `accepted` (a heartbeat there had no refusal for 3 seconds), `moved` (the player's next
+  heartbeat or update named another chunk), or `stopped` (no heartbeat was sent there for
   30 seconds).
-- **Keep sending the player's keepalives at the same rate.** The session carries the player
-  as before. Once access is granted, the next keepalive is accepted within about 6 seconds.
+- **Keep sending the player's heartbeats at the same rate.** The session carries the player
+  as before. Once access is granted, the next heartbeat is accepted within about 6 seconds.
 - **A fleet session reports only a refusal that verified.** The refusals reach
   `generic_error` too, where `notification.keepalive` is true, and none of them reaches
   `send_refused`. `fleet.stats()` counts them (`keepalives_refused`, `not_present_reports`).
+- **On realtime servers v0.52.0 the report is made on a busy session too.** A refusal there
+  names its player, so the session no longer needs the sequence number to be one player's
+  alone. The report cannot say why the heartbeat was refused: the player has no access at
+  the place, or the realtime server no longer counts the player as carried by this session.
 
 ### State arrives once for the session, and communications name their players
 
@@ -804,18 +846,162 @@ columns are the ones a player's connection has, with `listed`, `recipient_offset
 ### A refused send is signed, and the handler says so
 
 The `generic_error` handler receives a refused send and a second argument, `verified`. A
-refusal is 3 bytes: the message type, the sequence number of the send, and a code.
+refusal is 3 bytes (the message type, the sequence number of the send, and a code), or 11
+from realtime servers v0.52.0, where the last 8 name the player the send was for.
 
 - **`verified` is true for a refusal that arrived inside a bundle the session verified with
   the fleet token.** Realtime servers from v0.50.3 send a fleet session every refusal that
-  way. The `send_refused` handler then names the player (`FleetSendRefused`), when no send
-  for another player used the same sequence number in the last 3 seconds.
-- **`verified` is false for a refusal that arrived alone.** 3 bytes leave no room for a
-  signature, so anyone who can reach the session's socket could have sent it. Treat one as
-  a hint: stop sending for that player, then carry the player again and act on that answer.
+  way.
+- **`verified` is false for a refusal that arrived alone.** A refusal has no room for a
+  signature of its own, so anyone who can reach the session's socket could have sent it.
+  Treat one as a hint: stop sending for that player, then carry the player again and act
+  on that answer.
 - **The session changes nothing on a refusal.** Your code decides what a refusal means for
   the player. `TOKEN_EXPIRED` is about a carried player's token: refresh it and carry again
   with `replaces`.
+
+### A refused send names its player
+
+From realtime servers v0.52.0 a fleet session is sent every refusal with the game token id
+its send carried. The session asks for that by default (`named_refusals=True`), and
+`fleet.set_named_refusals(False)` stops asking. An earlier realtime server ignores the
+request and sends 3 bytes, and the session reads both forms whatever it asked for.
+
+```python
+last_carry: dict[int, float] = {}
+
+
+def on_refused(refused):  # the `send_refused` handler
+    if not (refused.unauthorized and refused.carried and refused.actor_update):
+        return
+    now = time.monotonic()
+    if now - last_carry.get(refused.player_game_token_id, 0.0) < 5.0:
+        return  # carrying again changes nothing here
+    last_carry[refused.player_game_token_id] = now
+    fleet.carry_nowait(tokens[refused.player_game_token_id])
+```
+
+- **`send_refused` is called for every verified refusal that names a player**, for every
+  code, whatever the session's send rate. A `FleetSendRefused` has `player_game_token_id`,
+  `user_id`, `sequence`, `code`, and four things 0.44.0 adds: `named` (the refusal itself
+  named the player), `carried` (this session's table held the player when the refusal
+  arrived), `heartbeat`, and `message_type` (`MessageType.ACTOR_UPDATE_REQUEST` for a pose,
+  or `None` when the session cannot tell).
+- **`UNAUTHORIZED` for a player's own pose is the sign that the realtime server no longer
+  counts the player as carried here.** A `FLEET_RELEASED` can be lost, and this refusal
+  then says which player it was. Carry the player again, or stop serving them.
+- **Carry a player again at most once every few seconds.** The same refusal arrives in two
+  cases where carrying again changes nothing: an update under another player's actor, and
+  a place where the player has no `access`. A server that carries on every `UNAUTHORIZED`
+  loops there.
+- **A refusal for a player the table no longer holds is reported too**, with `carried`
+  false and `user_id` `None`: a send that left just before a release. Ignore it.
+- **The `generic_error` handler gets the same refusals**, with `notification.named` true
+  and `notification.player_game_token_id` set. A refusal of a message the session sent
+  under its own id has `notification.sessions_own` true and does not reach `send_refused`.
+- **A refusal that did not verify never names a player.** Anyone who can reach the socket
+  can write any id into 11 bytes, so the session reads the id of a verified refusal only.
+- **From a realtime server before v0.52.0** a refusal names nobody. `send_refused` is then
+  called only when no send for another player used the same sequence number in the last 3
+  seconds (`named` false), as in 0.43.0.
+- **Keep the handler cheap.** On v0.52.0 it runs for every refused send.
+
+`fleet.stats()` counts them: `named_refusals_received`, `send_refusals_named` (every
+`send_refused` call), `send_refusals_not_carried`, `own_sends_refused`, and
+`send_records_dropped`, which stays 0 unless your players send past the platform's message
+budget.
+
+### A notice says a carried player changed
+
+From realtime servers v0.52.0 a fleet session is told when something about a player it
+carries changed. The session asks for that by default (`player_notices=True`), and
+`fleet.set_player_notices(False)` stops asking. An earlier realtime server sends no notice.
+
+```python
+def on_changed(change):  # the `player_changed` handler
+    # Read what the notice names again, with the player's own token. Do it off the
+    # session's loop: here the read is a task of its own.
+    asyncio.get_running_loop().create_task(read_again(change))
+
+
+async def read_again(change):
+    token = tokens[change.player_game_token_id].token
+    read = await api.fleet_sessions.read_player(app_id, token, change.what)
+    roster.update(change.user_id, read)  # read.contacts, read.blocks, read.comm_settings
+
+
+# The backstop, every few seconds, with the last answer's as_of.
+changes = await api.fleet_sessions.player_changes(app_id, roster.user_ids(), since=as_of)
+as_of = changes.as_of
+for player in changes.players:
+    times = (
+        player.groups_changed_at,
+        player.contacts_changed_at,
+        player.comm_changed_at,
+        player.app_state_changed_at,
+    )
+    if times != held.get(player.user_id):  # presence in the answer is not a change
+        held[player.user_id] = times
+        ...  # read that player again
+```
+
+- **A notice says which player and what kind of thing changed**, and nothing of who changed
+  it or the new value: `change.what.groups` (teams and channels), `contacts` (contacts and
+  blocks), `comm` (communication settings), `app_state`, and `raw`. The session reads
+  nothing again by itself.
+- **`fleet_sessions.read_player(app_id, token, what)` is one request with the player's
+  token.** It reads `teams`, `channels`, `contacts`, `blocks`, `app_state`, and
+  `comm_settings` when asked. A notice's `what` can be passed as it is. The client keeps
+  its own bearer, and the player's token is used for that request alone.
+- **A change of contacts, blocks, or communication settings arrives with both `contacts` and
+  `comm` set.** The realtime servers are told that one of them changed and not which.
+- **The same change arrives twice, two seconds apart.** Reading again twice is harmless.
+- **A block notifies both players.** The blocker and the blocked player are each told when
+  a session carries them.
+- **App-state changes do not notify today.** When the platform sends them, they will be off
+  by default and switched on for each app by its organization. The same handler then gets
+  `app_state`.
+- **Team and channel notices arrive once the Application API sends them.** The same handler
+  then gets `groups`. Until then `player_changes` is how a server hears of both.
+- **A notice is a hint and can be lost.** It is one datagram with no resend, at most one a
+  second for a player. A notice for a player the session does not hold is counted
+  (`player_notices_ignored`) and not delivered. A notice is not a release.
+
+**`player_changes` is the backstop**, and the one way to hear of a change on a realtime
+server before v0.52.0. It needs Application API v2.97.0.
+
+- **Its `as_of` is 30 seconds behind the read**, so that a change being saved during one
+  call is in the next. A read with `since` therefore names again whoever changed in that
+  window.
+- **A player's presence in the answer is not a change.** Keep each player's four times
+  (`groups_changed_at`, `contacts_changed_at`, `comm_changed_at`, `app_state_changed_at`)
+  and read a player again only when one differs from the one you hold.
+- **A player who is missing from the answer is one to keep as you have them.**
+- It names at most 1,000 players a call (`PLAYER_CHANGES_MAX_USER_IDS`), with an org token
+  that holds `fleet:session` or an admin's session that holds `manage_players`.
+
+### What a server that upgrades and touches nothing sees
+
+- **On realtime servers v0.51.0: nothing.** The session's capabilities carry two more bits,
+  which that server ignores. Refusals are 3 bytes and no notice is sent.
+- **On realtime servers v0.52.0: `send_refused` is called more often.** It reports every
+  verified refusal of a player's send, where 0.43.0 reported one only when its sequence
+  number could belong to one player. It is also called for a player the table no longer
+  holds. `not_present` is made on a busy session too. Notices arrive, and with no
+  `player_changed` handler they are dropped. Each refusal is 8 bytes longer and each notice
+  is a datagram, and both count as data out.
+- **`named_refusals=False` and `player_notices=False` restore what 0.43.0 did.**
+- **A server that reads a batch's columns** finds 3 where it found 1 in the second extra of
+  an error row for a verified refusal that names what it was for: bit 0 says the frame
+  verified and bit 1 that it is named. `notification.verified` reads it as before.
+- **On any server, four calls now need Application API v2.97.0:** `voxels.count`,
+  `usage.app_graphql_operations`, `exec.instances`, and `exec.status`. An earlier API
+  refuses them with HTTP 400. `voxels.list_by_distance` makes one extra request for each
+  client on an earlier API, then asks without the new field.
+- **A redirect is refused** where an HTTP client that follows redirects used to follow it.
+- **A client whose token cannot travel in a header raises `CrowdyProtocolError`** where it
+  raised `CrowdyNetworkError`, and its requests no longer count as unanswered. See
+  [Keep the tokens out of your logs](#keep-the-tokens-out-of-your-logs).
 
 ### The session refreshes before it expires, and follows a move
 
@@ -874,6 +1060,80 @@ await hubs.call_as(carry.user_id, "player", player_key, "grant", {"gold": 10})  
   `ApiFailure` with the refusal's `code` and `retry_after_ms`: `platform_busy()` means wait
   that long and call again.
 
+### A call for a player can need the player's pass
+
+A call made with `call_as` names a player, and the name is your organization's word. An app
+can choose to take such a call only with the player's pass (0.43.0, ck-exec 0.27.0,
+Application API v2.96.0). A pass is a short signed statement from the Application API: this
+player is signed in to this app. Your server shows it once for a player on a connection:
+
+```python
+# `signed_in` is the answer of the call that signed the player in or refreshed their token.
+# A server that was given only the token asks for the pass with the client that holds it:
+#     held = await player_client.portal.player_pass()   # held.pass_, held.expires_at
+reply = await hubs.vouch(signed_in.user_id, signed_in.player_pass)
+if not reply.ok:
+    ...  # reply.pass_invalid(): the pass expired, or it is another player's or another app's
+
+try:
+    await hubs.call_as(signed_in.user_id, "player", player_key, "grant", {"gold": 10})
+except CrowdyExecError as refused:
+    if not refused.pass_required():
+        raise
+    ...  # the connection holds no live pass for this player: vouch, then call again
+```
+
+| Call | Application API | Answer |
+| --- | --- | --- |
+| `AppTokenResponse.player_pass` | every call that answers an app token | The pass for the token's player and app. `None` when hubs are not set up on the tier |
+| `portal.player_pass()` | `playerPass` | A `PlayerPass` (`pass_`, `expires_at`) for the app token the client holds |
+| `exec.call_as_policy(app_id)` | `execCallAsPolicy` | An `ExecCallAsPolicy` (`app_id`, `requires_pass`) |
+| `exec.set_call_as_policy(app_id, requires_pass)` | `setExecCallAsPolicy` | The `ExecCallAsPolicy` that stands |
+
+- **Every answer that carries an app token carries the player's pass** (`playerPass`), and
+  the pass expires when that token does.
+- **A pass is a string of 1 to 2,048 bytes, or there is none.** Anything else an answer
+  carries is read as `None`, so `signed_in.player_pass is not None` means there is a pass a
+  hub server can read. The same holds for `PlayerPass.pass_`.
+- **The SDK never vouches by itself.** A hub server before ck-exec 0.27.0 ends a session
+  that sends a frame it does not know. Call `vouch` only where the hub servers run ck-exec
+  0.27.0 or later.
+- **A pass belongs to the connection it was shown on.** Vouch again after a reconnect
+  (`hubs.on_reconnect`), and after each refresh of the player's token, which answers a new
+  pass. A later vouch for the same player replaces the earlier one.
+- **`vouch` returns the reply.** `reply.ok` is true when the pass was taken. Otherwise
+  `reply.status` and `reply.message` are the refusal, `reply.pass_invalid()` reads a pass
+  that was not taken, and `reply.error` is the `CrowdyExecError` a call would raise. `vouch`
+  raises only when no reply came.
+- **A refused call says which.** `CrowdyExecError.pass_required()` is true when the app
+  needs a pass and the connection holds none that is live for the player.
+  `pass_invalid()` is true for a pass that was not taken.
+- **A vouch costs 4 calls** of the connection's call limit.
+- **Keep a pass out of your logs,** as you keep a token. The repr of the frame and of a
+  `PlayerPass` shows `pass_=<redacted>`, the repr of an `AppTokenResponse` shows neither its
+  token nor its pass, and no error message shows a pass. A pretty printer that asks a value
+  for its fields (`rich`) is shown `<redacted>` in their place.
+- **With the setting off, nothing changes:** a call for a player passes without a pass, as
+  before.
+
+- **`portal.player_pass()` takes the player's app token as the bearer.** The SDK sends
+  whatever token the client holds. The Application API refuses a session token
+  `APP_TOKEN_REQUIRED` (`app_token_required_of(err)`) and an org token
+  `ORG_TOKEN_NOT_ALLOWED`: an org token is what a pass is proof against, so it cannot ask
+  for one.
+- **The app's developer turns the setting on last,** after the app's servers vouch:
+  `exec.set_call_as_policy(app_id, True)`, with a person's session that holds `manage_apps`.
+  An org token and an app token are refused, so a server's credential cannot switch the
+  requirement off. The change reaches the hubs within about a minute and needs no deploy.
+  It is refused `FEATURE_DISABLED` where the hub servers do not check passes yet, and
+  `NOT_FOUND` for an app with no hubs deployed.
+- **Every call that answers an app token needs Application API v2.96.0,** because those
+  calls now select `playerPass`: `portal.mint_app_token`, `exchange_code`, `refresh`,
+  `exchange_managed_player_assertion`, and `sign_in_with_minecraft`.
+
+What is not in this release: a sign-out does not end a pass. It stays good until its expiry,
+30 minutes at most.
+
 ### Refusals carry a code
 
 The calls raise `CrowdyGraphQLError`. Branch on its `code` with these readers:
@@ -897,7 +1157,35 @@ The calls raise `CrowdyGraphQLError`. Branch on its `code` with these readers:
   a `FleetPlayerToken` shows no token.
 - **The hub connect token travels in the WebSocket URL's query string**, as a player's does.
   It lasts one minute, and the connection asks for a new one at each reconnect. Keep that
-  URL out of your logs too.
+  URL out of your logs too. Log `repr(connection)` or `connection.describe()`: the host,
+  whether it is a server's, whether it is open, and how many topics it subscribes to. The
+  SDK takes the connect token out of every text of the connection, as it is and
+  percent-encoded: a refused upgrade, a failed connect, a failed send, a close reason, and
+  the reason `on_access_ended` listeners receive.
+- **Strip a token where you read it.** A token is visible ASCII with no white space. A
+  token with a line break at its end, a space, or a byte-order mark cannot travel in a
+  header. `bearer=` on a request and `fleet_sessions.read_player` refuse one with a
+  `ValueError`, and a client whose own token is malformed raises `CrowdyProtocolError` for
+  each request. Both describe the value (its length and what is wrong with it) and never
+  show it. Such a request is not sent, and it does not count as a request the endpoint did
+  not answer.
+- **With DEBUG logging on, the socket library's lines show no token.** The `websockets`
+  library logs the opening request and every frame at DEBUG. The SDK gives it the logger
+  `crowdypy.websockets`, which shows a query as `token=<token>`, a credential header as
+  `<not shown>`, and a frame as its kind and size. Set a level or a handler for these
+  sockets on that name.
+- **A crash reporter that records local variables records your tokens.** A traceback's
+  frames hold the arguments you passed: a `bearer`, a player's token, a pass. Switch that
+  off for the SDK's frames, or scrub them.
+- **A pretty printer is shown `<redacted>`.** `rich` reads a value's fields, whatever its
+  repr says. Every value that holds a credential answers that itself: the token answers,
+  `PlayerPass`, `FleetPlayerToken`, `TokenMaterial`, and `ExecVouch`.
+- **Turning a value into its fields exposes the credential.** `msgspec.to_builtins`,
+  `msgspec.structs.asdict`, `msgspec.json.encode`, `dataclasses.asdict`, a named tuple's
+  `_asdict()`, and unpacking it all return the token or the pass as it is. Never log their
+  result for an `AppTokenResponse`, a `PlayerPass`, an `AuthResponse`, a
+  `FleetSessionAnswer`, an `ExecEndpoint`, a `FleetPlayerToken`, a `TokenMaterial`, or an
+  `ExecVouch`.
 - **A replayed `FLEET_RELEASED` makes the session report a player released.** The frame is
   signed, so a copy that someone captured verifies when it is sent again. If the player is
   still on your server, carry them again.
@@ -915,11 +1203,17 @@ CrowdyPy's session is CrowdyCPP's `replication::FleetSession`, so four things di
   connection, where CrowdyJS has `status`. The `session_released` and `move_ordered`
   handlers report what CrowdyJS's `released` status does.
 - **The `generic_error` handler takes two arguments**, `(notification, verified)`. CrowdyJS
-  passes `keepalive` as a third. Here it is `notification.keepalive`.
+  passes `keepalive` as a third and the player of a named refusal as a fourth. Here they
+  are `notification.keepalive` and `notification.player_game_token_id`, with
+  `notification.named`, `names_player`, and `sessions_own`.
+- **`send_refused` is also called for a three-byte refusal** whose sequence number can only
+  be one player's, with `named` false, and it says what kind of message was refused
+  (`message_type`). CrowdyJS calls it for a named refusal only.
 
 The wire codecs are in `crowdypy.wire` for a server that builds the messages itself:
 `fleet_carry_proof`, `encode_fleet_carry`, `encode_fleet_release`, `verify_fleet_frame`,
-`parse_fleet_carry_result`, `parse_fleet_released`, and `parse_fleet_delivery`.
+`parse_fleet_carry_result`, `parse_fleet_released`, `parse_fleet_delivery`, and for
+realtime servers v0.52.0 `parse_fleet_refusal` and `parse_fleet_player_changed`.
 
 ## Recorded voxel edits: count them and remove them
 
@@ -981,11 +1275,36 @@ if not done.complete:
 
 ### Keeping a region current with `since`
 
-A reader that keeps a region current calls `voxels.list_by_distance` with `since`. Pass the
-newest `createdAt` you have read, less a few seconds. An edit's `createdAt` is the time it
-was taken, and it becomes readable a moment later, so a read from exactly the newest time
-can miss an edit taken just before it and stored just after. Reading the overlap again
-returns edits you already hold.
+A reader that keeps a region current calls `voxels.list_by_distance` with `since`. Read the
+region once without it. From then on pass the `completeThrough` of the last read as
+`since`, and add no margin of your own (0.44.0, Application API v2.97.0).
+
+```python
+page = await client.voxels.list_by_distance({"appId": app_id, "lowChunk": low, "highChunk": high})
+mark = page["completeThrough"]  # None from an Application API before v2.97.0
+...
+page = await client.voxels.list_by_distance(
+    {"appId": app_id, "lowChunk": low, "highChunk": high, "since": mark}
+)
+```
+
+- **`completeThrough` means no more edits will appear dated at or before it.** The next
+  read returns again the edits dated at or after it, which you already hold. For a read of
+  several pages, send every page with the same `since` and keep the first page's
+  `completeThrough`.
+- **It does not mean that every edit players saw before it is stored.** An edit made over
+  the realtime path can be stored with a date up to 30 seconds later than the moment
+  players saw it. A reader that keeps the mark reads it once, under that later date.
+- **Against an Application API before v2.97.0 `completeThrough` is `None`, and the read
+  works as it did.** The first read asks for the field, the API refuses a field it does
+  not have, and the client asks again without it, once, and from then on asks without it
+  (`client.voxels.complete_through_served` is then false). There, pass the newest
+  `createdAt` you have read, less a few seconds.
+- **`voxels.count` answers `newestCreatedAt`**, the newest `createdAt` among the edits it
+  counted. From 0.44.0 that call needs Application API v2.97.0.
+- **A write that cannot be recorded in time is refused `PLATFORM_BUSY`, and nothing is
+  written.** `platform_busy_of(error)` reads it, with the wait the API names. The SDK does
+  not send a write again by itself.
 
 | What happened | Does a read with `since` report it? |
 | --- | --- |

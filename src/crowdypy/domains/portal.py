@@ -33,7 +33,7 @@ from crowdypy.errors import CrowdyError, CrowdyProtocolError
 from crowdypy.graphql import AsyncGraphQLClient
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import SessionStore
-from crowdypy.utils import bigint
+from crowdypy.utils import bigint, pass_or_absent, redacted_rich_repr
 
 __all__ = [
     "APP_TOKEN_REFRESH_RESEND_WAITS_MS",
@@ -47,6 +47,7 @@ __all__ = [
     "MemoryPkceStore",
     "MinecraftChallenge",
     "PkceStore",
+    "PlayerPass",
     "PortalAPI",
     "PortalConsentRequiredError",
     "default_hosted_sign_in_url",
@@ -75,7 +76,7 @@ class AppRuntimeGate(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
 
 
 class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
-    """A gameplay token and where to use it. Its repr never shows the token."""
+    """A gameplay token and where to use it. Its repr never shows the token or the pass."""
 
     token: str
     game_token_id: str
@@ -96,10 +97,27 @@ class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True
     launch_url: str | None = None
     #: Set on a refresh that named its current server and was installed there.
     authorized_server: AuthorizedServer | None = None
+    #: A player pass for this token's user and app (0.43.0, Application API v2.96.0): a
+    #: signed statement from Crowded Kingdoms that this player is signed in to this app. The
+    #: organization's game server shows it on its hub connection (``vouch``), and an app
+    #: that requires a pass then takes the hub calls the server makes for the player. It
+    #: expires when the token does, and each refresh answers a new one. It signs nobody in
+    #: and opens no connection. Keep it on your servers, and out of your logs. ``None`` when
+    #: hubs are not set up on the tier, and for an answer you were given that did not
+    #: select it. A pass is a string of 1 to 2,048 bytes: anything else an answer carried
+    #: is read as ``None``, so ``player_pass is not None`` means there is a pass a hub
+    #: server can read.
+    player_pass: str | None = None
     #: The app's runtime gate when the token was minted. A paused app still mints, so check
     #: :func:`crowdypy.is_app_paused` before entering the world. ``None`` when the server
     #: could not read it.
     runtime_gate: AppRuntimeGate | None = None
+
+    def __post_init__(self) -> None:
+        # However the answer was made (converted from the API's, or built by hand): a pass
+        # that no hub server would read is no pass.
+        if self.player_pass is not None and pass_or_absent(self.player_pass) is None:
+            msgspec.structs.force_setattr(self, "player_pass", None)
 
     def __repr__(self) -> str:
         return (
@@ -107,6 +125,33 @@ class AppTokenResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True
             f"expires_at={self.expires_at!r}, application_api_url={self.application_api_url!r}, "
             "token=<redacted>)"
         )
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("token", "player_pass"))
+
+
+class PlayerPass(msgspec.Struct, frozen=True, kw_only=True):
+    """:meth:`PortalAPI.player_pass`'s answer: a player pass and when it expires. Its repr
+    never shows the pass."""
+
+    #: The pass, for ``vouch`` on the server's hub connection. Keep it on your servers, and
+    #: out of your logs. ``pass`` is a Python keyword, so the attribute is ``pass_``. A pass
+    #: is a string of 1 to 2,048 bytes: anything else the answer carried is read as
+    #: ``None``, so ``pass_ is not None`` means there is a pass a hub server can read.
+    pass_: str | None = msgspec.field(name="pass")
+    #: ISO-8601 UTC: the expiry of the app token the call was made with.
+    expires_at: str = msgspec.field(name="expiresAt")
+
+    def __post_init__(self) -> None:
+        if self.pass_ is not None and pass_or_absent(self.pass_) is None:
+            msgspec.structs.force_setattr(self, "pass_", None)
+
+    def __repr__(self) -> str:
+        shown = "None" if self.pass_ is None else "<redacted>"
+        return f"PlayerPass(expires_at={self.expires_at!r}, pass_={shown})"
+
+    def __rich_repr__(self) -> list[tuple[str, Any]]:
+        return redacted_rich_repr(self, ("pass_",))
 
 
 class CurrentServer(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -254,7 +299,7 @@ def is_email_confirmation_required_error(error: object) -> bool:
 _APP_TOKEN_FIELDS = (
     "token gameTokenId userId appId expiresAt applicationApiUrl applicationApiWsUrl "
     "gameApiUrl: applicationApiUrl gameApiWsUrl: applicationApiWsUrl discoveryUrl launchUrl "
-    "runtimeGate { status reason }"
+    "playerPass runtimeGate { status reason }"
 )
 
 MINT_APP_TOKEN = inline_operation(
@@ -301,6 +346,12 @@ EXCHANGE_MANAGED_PLAYER_ASSERTION = inline_operation(
     "exchangeManagedPlayerAssertion",
     "mutation ExchangeManagedPlayerAssertion($input: ExchangeManagedPlayerAssertionInput!) { "
     "exchangeManagedPlayerAssertion(input: $input) { " + _APP_TOKEN_FIELDS + " } }",
+)
+PLAYER_PASS = inline_operation(
+    "PlayerPass",
+    "query",
+    "playerPass",
+    "query PlayerPass { playerPass { pass expiresAt } }",
 )
 MINECRAFT_CHALLENGE = inline_operation(
     "MinecraftChallenge",
@@ -370,6 +421,7 @@ INLINE_OPERATIONS = (
     REFRESH_APP_TOKEN,
     REFRESH_APP_TOKEN_ON_SERVER,
     EXCHANGE_MANAGED_PLAYER_ASSERTION,
+    PLAYER_PASS,
     MINECRAFT_CHALLENGE,
     SIGN_IN_WITH_MINECRAFT,
     PORTAL_CONSENT,
@@ -378,6 +430,22 @@ INLINE_OPERATIONS = (
     MY_AUTHORIZED_APPS,
     SET_APP_CLIENT_SETTINGS,
 )
+
+
+def _app_token(answer: object) -> AppTokenResponse:
+    """An app-token answer as the API (or an organization's server) made it. A ``playerPass``
+    that is not a pass (another type, empty, longer than a hub server reads) is read as
+    none before the answer is checked, so it never fails the sign-in it came with."""
+    if isinstance(answer, Mapping) and "playerPass" in answer:
+        answer = {**answer, "playerPass": pass_or_absent(answer["playerPass"])}
+    return msgspec.convert(answer, AppTokenResponse)
+
+
+def _player_pass(answer: object) -> PlayerPass:
+    """``playerPass``'s answer, with a ``pass`` that is not a pass read as none."""
+    if isinstance(answer, Mapping):
+        answer = {**answer, "pass": pass_or_absent(answer.get("pass"))}
+    return msgspec.convert(answer, PlayerPass)
 
 
 def _server_input(server: CurrentServer | Mapping[str, Any]) -> dict[str, Any]:
@@ -428,7 +496,7 @@ class PortalAPI(Domain):
         and no refusal names an age.
         """
         payload = await self._request(MINT_APP_TOKEN, {"input": {"appId": bigint(app_id)}})
-        return msgspec.convert(payload, AppTokenResponse)
+        return _app_token(payload)
 
     async def create_authorization_code(
         self,
@@ -456,7 +524,7 @@ class PortalAPI(Domain):
             EXCHANGE_PORTAL_CODE,
             {"input": omit_none({"code": code, "codeVerifier": code_verifier})},
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -484,7 +552,7 @@ class PortalAPI(Domain):
         token = (
             response
             if isinstance(response, AppTokenResponse)
-            else msgspec.convert(response, AppTokenResponse)
+            else _app_token(response)
             if isinstance(response, Mapping) and response.get("token")
             else None
         )
@@ -517,7 +585,7 @@ class PortalAPI(Domain):
             EXCHANGE_MANAGED_PLAYER_ASSERTION,
             {"input": {"appId": bigint(app_id), "assertion": assertion}},
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -591,7 +659,7 @@ class PortalAPI(Domain):
                 }
             },
         )
-        token = msgspec.convert(payload, AppTokenResponse)
+        token = _app_token(payload)
         self._session.set_token(token.token)
         return token
 
@@ -669,11 +737,30 @@ class PortalAPI(Domain):
             raise CrowdyProtocolError(
                 f"{operation.name}: the response has no 'refreshAppToken' field"
             )
-        token = msgspec.convert(data["refreshAppToken"], AppTokenResponse)
+        token = _app_token(data["refreshAppToken"])
         self._session.set_token(token.token)
         if self._on_refresh is not None:
             self._on_refresh(token)
         return token
+
+    async def player_pass(self) -> PlayerPass:
+        """A player pass for the app token this client holds (``playerPass``; 0.43.0,
+        Application API v2.96.0): for that token's player and app, expiring when the token
+        does. For a game server that was given a player's token without the answer the
+        token came in. Every call that answers an app token already answers a pass with it
+        (:attr:`AppTokenResponse.player_pass`), so a server that keeps those answers does
+        not need this. The server shows the pass on its hub connection with ``vouch``.
+
+        **The bearer is the player's app token.** The SDK sends whatever token the client
+        holds and lets the Application API refuse another kind: a session token is refused
+        ``APP_TOKEN_REQUIRED`` (:func:`crowdypy.errors.app_token_required_of`) and an org
+        token ``ORG_TOKEN_NOT_ALLOWED``. An org token is what a pass is proof against, so it
+        cannot ask for one. A player whose access to the app has ended is refused with the
+        reason, as at sign-in. Read-only: it stores nothing on this client.
+
+        ``pass_`` is ``None`` when the answer carried no pass a hub server can read (a pass
+        is a string of 1 to 2,048 bytes), so check it before you vouch with it."""
+        return _player_pass(await self._request(PLAYER_PASS))
 
     async def get_consent(self, app_id: str | int) -> dict[str, Any]:
         result: dict[str, Any] = await self._request(PORTAL_CONSENT, {"appId": bigint(app_id)})

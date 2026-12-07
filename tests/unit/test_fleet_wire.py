@@ -222,6 +222,8 @@ def test_the_constants_and_enums_are_the_wires() -> None:
         ("BOUND_CONTROL", 2),
         ("OWN_MEDIA_ECHO", 4),
         ("FLEET_OWN_STATE", 8),
+        ("FLEET_NAMED_REFUSAL", 16),
+        ("FLEET_PLAYER_NOTICES", 32),
     ]
     assert [(m.name, m.value) for m in SpeakerListMode] == [
         ("KEEP", 0),

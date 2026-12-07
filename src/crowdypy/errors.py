@@ -27,6 +27,7 @@ __all__ = [
     "AGE_REQUIREMENT_NOT_MET_CODE",
     "APP_LIMIT_REACHED_CODE",
     "APP_PAUSED_CODE",
+    "APP_TOKEN_REQUIRED_CODE",
     "APP_UNAVAILABLE_CODE",
     "ASSERTION_REJECTED_CODE",
     "EMAIL_CONFIRMATION_REQUIRED_CODE",
@@ -83,6 +84,7 @@ __all__ = [
     "api_failure_of",
     "app_limit_reached_of",
     "app_paused_of",
+    "app_token_required_of",
     "assertion_rejected_of",
     "fleet_session_limit_of",
     "fleet_session_not_found_of",
@@ -146,6 +148,9 @@ ORG_LEGAL_ACCEPTANCE_REQUIRED_CODE = "ORG_LEGAL_ACCEPTANCE_REQUIRED"
 #: :func:`org_token_required_of`. An org token sent from a browser (a request with an
 #: ``Origin`` header) is refused ``ORG_TOKEN_NOT_ALLOWED``.
 ORG_TOKEN_REQUIRED_CODE = "ORG_TOKEN_REQUIRED"
+#: ``extensions.code`` for "this call takes an app token" (HTTP 403, Application API
+#: v2.96.0): ``portal.player_pass()`` called with a session token.
+APP_TOKEN_REQUIRED_CODE = "APP_TOKEN_REQUIRED"
 #: The organization holds as many fleet sessions as it may (HTTP 403), on ``openFleetSession``;
 #: see :func:`fleet_session_limit_of`.
 FLEET_SESSION_LIMIT_CODE = "FLEET_SESSION_LIMIT"
@@ -603,6 +608,14 @@ def org_token_required_of(value: object) -> bool:
     organization runs; an org token sent from a browser (a request with an ``Origin`` header)
     is refused ``ORG_TOKEN_NOT_ALLOWED``. Not fixed by retrying."""
     return _extensions_with_code(value, ORG_TOKEN_REQUIRED_CODE) is not None
+
+
+def app_token_required_of(value: object) -> bool:
+    """Whether a call was refused with ``APP_TOKEN_REQUIRED`` (HTTP 403, Application API
+    v2.96.0): it takes a player's app token and was sent a session token.
+    ``portal.player_pass()`` answers it. Call with the client that holds the player's app
+    token. Not fixed by retrying."""
+    return _extensions_with_code(value, APP_TOKEN_REQUIRED_CODE) is not None
 
 
 def fleet_session_limit_of(value: object) -> bool:
