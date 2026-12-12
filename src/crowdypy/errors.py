@@ -15,7 +15,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, TypeGuard
 
 __all__ = [
     "ACCESS_NOT_GRANTED_CODE",
@@ -44,6 +44,7 @@ __all__ = [
     "ORG_TOKEN_REQUIRED_CODE",
     "PARENTAL_CONSENT_UNAVAILABLE_CODE",
     "PLATFORM_BUSY_CODE",
+    "QUEUE_TICKET_MAX_CHARS",
     "SAFETY_LOG_REQUIRED_CODE",
     "SAFETY_MODERATOR_REQUIRED_CODE",
     "SOCIAL_LIMIT_REACHED_CODE",
@@ -72,10 +73,12 @@ __all__ = [
     "CrowdyProtocolError",
     "CrowdyRealtimeError",
     "CrowdyReplicationError",
+    "CrowdySignInQueue",
     "CrowdyTerritoryNotSupported",
     "CrowdyTimeoutError",
     "CrowdyUserCodeFaultError",
     "GridScopeError",
+    "SignInLine",
     "access_refusal_of",
     "account_blocked_of",
     "actor_exists_of",
@@ -104,6 +107,7 @@ __all__ = [
     "retry_wait_ms",
     "safety_log_required_of",
     "safety_moderator_required_of",
+    "sign_in_queue_of",
     "social_limit_reached_of",
     "territory_not_supported_of",
 ]
@@ -483,6 +487,66 @@ class CrowdyPlatformBusy:
     retry_after_ms: float = 0.0
 
 
+#: Which sign-in line holds a sign-in (:attr:`CrowdySignInQueue.line`): ``TIER`` (the line
+#: for everyone signing in to the environment: the platform is admitting sign-ins as fast
+#: as it can), ``ORGANIZATION`` (the organization's own line: it is at its sign-ins a
+#: minute) or ``MOJANG`` (the check of a Minecraft account: Minecraft's own sign-in service
+#: is slow).
+SignInLine = Literal["TIER", "ORGANIZATION", "MOJANG"]
+
+#: The longest a sign-in ticket is: what the Application API takes as ``queueTicket``.
+QUEUE_TICKET_MAX_CHARS: Final = 512
+
+#: What a line's name looks like: a short upper-case word. Anything else is not shown.
+_SIGN_IN_LINE_NAME: Final = re.compile(r"[A-Z][A-Z_]{0,31}")
+
+
+def is_queue_ticket(value: object) -> TypeGuard[str]:
+    """Whether a value can be sent as a sign-in ticket: a string of 1 to
+    :data:`QUEUE_TICKET_MAX_CHARS` characters. The one check: the refusal's reader, the two
+    sign-ins and ``portal.sign_in_queue`` all ask it, so none of them sends what the
+    Application API would refuse at validation. It reads nothing inside the string.
+    Internal: not part of the package's API."""
+    return isinstance(value, str) and 1 <= len(value) <= QUEUE_TICKET_MAX_CHARS
+
+
+@dataclass(frozen=True, slots=True)
+class CrowdySignInQueue:
+    """A sign-in the platform could not take yet, and its place in the sign-in line
+    (:func:`sign_in_queue_of`; 0.45.0, Application API v2.99.0). Its repr never shows the
+    ticket."""
+
+    #: The sign-in's ticket: an opaque string of 1 to 512 characters. Send it as
+    #: ``queue_ticket`` with the next try of the SAME sign-in (the same organization, app and
+    #: player). It is no credential and names nobody.
+    ticket: str
+    #: How many sign-ins are ahead of this one.
+    place: int = 0
+    #: The wait until its turn, in milliseconds, estimated when the refusal was made.
+    estimated_wait_ms: float = 0.0
+    #: Which line holds the sign-in (:data:`SignInLine`), another short upper-case word as
+    #: the API sent it, or ``None`` when the API does not say. An API that sends no line
+    #: names only the Minecraft account check (``extensions.reason: "mojang"``), which reads
+    #: as ``MOJANG``.
+    line: str | None = None
+    #: When to try again, in milliseconds, as the API sent it: from 200 ms to about 33
+    #: seconds; 0 when it named no wait. Wait :func:`retry_wait_ms` of it and at least 200
+    #: ms. ``retry_wait_ms`` stops at 30 seconds, so the longest hints are waited up to 3
+    #: seconds short; a try that comes back early keeps its place.
+    retry_after_ms: float = 0.0
+    #: ``sign_in_with_minecraft`` only: ``True`` when the next try needs a new server id from
+    #: ``portal.minecraft_challenge``, ``False`` when the server id already sent is still
+    #: good, ``None`` for every other sign-in.
+    new_challenge: bool | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"CrowdySignInQueue(ticket=<{len(self.ticket)} characters>, place={self.place}, "
+            f"estimated_wait_ms={self.estimated_wait_ms}, line={self.line!r}, "
+            f"retry_after_ms={self.retry_after_ms}, new_challenge={self.new_challenge})"
+        )
+
+
 def _extensions_with_code(value: object, code: str) -> Mapping[str, Any] | None:
     """The extensions of the first error entry carrying ``code``, from a raised
     :class:`CrowdyGraphQLError` or one raw GraphQL error entry."""
@@ -673,6 +737,46 @@ def platform_busy_of(value: object) -> CrowdyPlatformBusy | None:
     if extensions is None:
         return None
     return CrowdyPlatformBusy(retry_after_ms_of({"extensions": extensions}))
+
+
+def sign_in_queue_of(value: object) -> CrowdySignInQueue | None:
+    """A sign-in that was told to wait in the sign-in line, or ``None``: a ``PLATFORM_BUSY``
+    refusal of ``exchange_managed_player_assertion``, ``sign_in_with_minecraft`` or an
+    organization's own ``mintManagedPlayerToken`` whose ``extensions.queue`` carries a
+    ticket (Application API v2.99.0), from a raised error or a raw error entry. Show the
+    player ``place`` and ``estimated_wait_ms``, wait ``retry_after_ms``, and send the sign-in
+    again with ``ticket`` as its ``queue_ticket``; ``wait_in_sign_in_line`` does that for you.
+
+    ``None`` for every other error, and for a ``PLATFORM_BUSY`` with no place: a line that is
+    full or switched off answers that, and :func:`platform_busy_of` still reads its wait. A
+    refusal whose ticket could not be sent back (not a string of 1 to 512 characters) reads
+    as one with no place."""
+    extensions = _extensions_with_code(value, PLATFORM_BUSY_CODE)
+    queue = extensions.get("queue") if extensions is not None else None
+    if extensions is None or not isinstance(queue, Mapping):
+        return None
+    ticket = queue.get("ticket")
+    if not is_queue_ticket(ticket):
+        return None
+
+    def count(number: object) -> float:
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            return 0.0
+        return float(number) if math.isfinite(number) and number > 0 else 0.0
+
+    # A line is a name a game may show, so only a short upper-case word is passed on.
+    line = queue.get("line")
+    if not (isinstance(line, str) and _SIGN_IN_LINE_NAME.fullmatch(line)):
+        line = "MOJANG" if extensions.get("reason") == "mojang" else None
+    new_challenge = extensions.get("newChallenge")
+    return CrowdySignInQueue(
+        ticket=ticket,
+        place=int(count(queue.get("place"))),
+        estimated_wait_ms=count(queue.get("estimatedWaitMs")),
+        line=line,
+        retry_after_ms=retry_after_ms_of({"extensions": extensions}),
+        new_challenge=new_challenge if isinstance(new_challenge, bool) else None,
+    )
 
 
 _SERVER_TEXT_MAX_CHARS: Final = 500

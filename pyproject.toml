@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "crowdypy"
-version = "0.44.1"
+version = "0.45.0"
 description = "Official Python SDK for Crowded Kingdoms: typed GraphQL clients and a native UDP replication core"
 readme = "README.md"
 license = "MIT AND Apache-2.0"
@@ -119,14 +119,14 @@ environment = { OPENSSL_ROOT_DIR = "C:/vcpkg/installed/x64-windows-static-md" }
 # --------------------------------------------------------------------------------------
 
 [tool.crowdypy.crowdyjs]
-version = "18.44.1"
-commit = "e81e294e222e872ac9821bbdc22850979e45bc1f"
+version = "18.45.0"
+commit = "0692dd0f04615b43bab0438809f5a2bbe16fc216"
 
 [tool.crowdypy.crowdycpp]
-version = "0.98.1"
-tag = "dev/v0.98.1"
-commit = "4030d93399974aa19c7584de890b2235563b1cb0"
-tree-sha256 = "c0cf62444acd530f9cce51445a19beff1d74995333210c4a78eeafcb11dcb68c"
+version = "0.99.0"
+tag = "b4d1cfe21b03f62f737685ac4f3f47a7c615080b"
+commit = "b4d1cfe21b03f62f737685ac4f3f47a7c615080b"
+tree-sha256 = "811281255745b9d7c82fc6d88f3b6e835739f4b88f1abee7db152d8d2b41bfee"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
 # scripts/schema_sync.py, which records these hashes and re-derives them in CI.

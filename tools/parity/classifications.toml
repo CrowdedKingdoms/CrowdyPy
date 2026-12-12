@@ -110,7 +110,6 @@ FleetSession = "AsyncFleetSession"
 "mutation.releaseSeat" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
 "query.playerSeats" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
 "query.seatPlans" = { kind = "browser-exclusion", reason = "seat plans (Application API v2.98.0): a game server's or a plan holder's call; no SDK wraps it yet, and a caller sends its own document" }
-"query.signInQueue" = { kind = "browser-exclusion", reason = "the places of waiting sign-ins in the sign-in line (Application API v2.99.0); no SDK wraps it yet: it comes with the release that reads the line, CrowdyJS first" }
 "mutation.unblockAccount" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setTierAccessMode" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "mutation.setUserTierAccess" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }

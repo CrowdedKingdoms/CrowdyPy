@@ -20,9 +20,10 @@ and :meth:`PortalAPI.complete_entry` exchanges the code your redirect receives.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import msgspec
@@ -30,16 +31,23 @@ import msgspec
 from crowdypy._dropped_read import got_no_answer
 from crowdypy._operation import inline_operation
 from crowdypy._sync.domains._base import Domain, omit_none, sleep
-from crowdypy.errors import CrowdyError, CrowdyProtocolError
+from crowdypy.errors import (
+    CrowdyError,
+    CrowdyGraphQLError,
+    CrowdyHttpError,
+    CrowdyProtocolError,
+    is_queue_ticket,
+)
 from crowdypy._sync.graphql import GraphQLClient
 from crowdypy.pkce import generate_pkce_pair, generate_state
 from crowdypy.session import SessionStore
 from crowdypy.utils import bigint, pass_or_absent, redacted_rich_repr
-from crowdypy.domains.portal import AcceptedLegalDocument, AppAuthorizationGrant, AppRuntimeGate, AppTokenResponse, AuthorizedServer, CurrentServer, MemoryPkceStore, MinecraftChallenge, PkceStore, PlayerPass, PortalConsentRequiredError  # one class in both clients
+from crowdypy.domains.portal import AcceptedLegalDocument, AppAuthorizationGrant, AppRuntimeGate, AppTokenResponse, AuthorizedServer, CurrentServer, MemoryPkceStore, MinecraftChallenge, PkceStore, PlayerPass, PortalConsentRequiredError, SignInQueuePlace  # one class in both clients
 
 __all__ = [
     "APP_TOKEN_REFRESH_RESEND_WAITS_MS",
     "APP_TOKEN_REFRESH_TIMEOUT_S",
+    "SIGN_IN_QUEUE_MAX_TICKETS",
     "AcceptedLegalDocument",
     "AppAuthorizationGrant",
     "AppRuntimeGate",
@@ -52,6 +60,7 @@ __all__ = [
     "PlayerPass",
     "PortalAPI",
     "PortalConsentRequiredError",
+    "SignInQueuePlace",
     "default_hosted_sign_in_url",
     "is_email_confirmation_required_error",
     "is_hosted_sign_in_required_error",
@@ -69,6 +78,54 @@ __all__ = [
 
 
 
+
+
+
+
+def _sign_in_queue_place(entry: object) -> SignInQueuePlace | None:
+    """One entry of ``signInQueue``'s answer as a place, or ``None`` when it is not one."""
+    if not isinstance(entry, Mapping):
+        return None
+    place, wait = entry.get("place"), entry.get("estimatedWaitMs")
+    ready, expired = entry.get("ready"), entry.get("expired")
+
+    def count(number: object) -> TypeGuard[int | float]:
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            return False
+        return math.isfinite(number) and number >= 0
+
+    if not count(place) or not count(wait):
+        return None
+    if not isinstance(ready, bool) or not isinstance(expired, bool):
+        return None
+    return SignInQueuePlace(
+        place=int(place), estimated_wait_ms=float(wait), ready=ready, expired=expired
+    )
+
+
+#: How an Application API before v2.99.0 says it has no ``queueTicket`` field, as the text
+#: stands in an error's message and, escaped, in an HTTP 400's body.
+_NO_QUEUE_TICKET_FIELD = re.compile(r'queueTicket\\?" is not defined by type')
+
+
+def _queue_ticket_field_refused(error: BaseException) -> bool:
+    """Whether a refusal is an Application API saying it has no ``queueTicket`` field: HTTP
+    400 or ``BAD_USER_INPUT``, naming the field as not defined. Only the two sign-ins ask,
+    and only for a request that carried a ticket."""
+    if isinstance(error, CrowdyHttpError):
+        return error.status == 400 and bool(_NO_QUEUE_TICKET_FIELD.search(error.body))
+    if isinstance(error, CrowdyGraphQLError):
+        for entry in error.graphql_errors:
+            extensions = entry.get("extensions") if isinstance(entry, Mapping) else None
+            code = extensions.get("code") if isinstance(extensions, Mapping) else None
+            message = entry.get("message") if isinstance(entry, Mapping) else None
+            if (
+                code in ("BAD_USER_INPUT", "GRAPHQL_VALIDATION_FAILED")
+                and isinstance(message, str)
+                and _NO_QUEUE_TICKET_FIELD.search(message)
+            ):
+                return True
+    return False
 
 
 
@@ -224,6 +281,15 @@ SIGN_IN_WITH_MINECRAFT = inline_operation(
     "mutation SignInWithMinecraft($input: SignInWithMinecraftInput!) { "
     "signInWithMinecraft(input: $input) { " + _APP_TOKEN_FIELDS + " } }",
 )
+SIGN_IN_QUEUE = inline_operation(
+    "SignInQueue",
+    "query",
+    "signInQueue",
+    "query SignInQueue($tickets: [String!]!) { signInQueue(tickets: $tickets) "
+    "{ place estimatedWaitMs ready expired } }",
+)
+#: The most tickets one :meth:`PortalAPI.sign_in_queue` call reads.
+SIGN_IN_QUEUE_MAX_TICKETS = 1_000
 #: What every org token starts with: an organization's server credential, never a device's.
 ORG_TOKEN_PREFIX = "cko_"
 #: How long :meth:`PortalAPI.refresh` waits before it sends a refresh again after one that
@@ -424,7 +490,7 @@ class PortalAPI(Domain):
         return token
 
     def exchange_managed_player_assertion(
-        self, app_id: str | int, assertion: str
+        self, app_id: str | int, assertion: str, *, queue_ticket: str | None = None
     ) -> AppTokenResponse:
         """Trade an assertion the player's organization signed for the player's app token, and
         hold it (as :meth:`adopt_app_token` does). Public: needs no session and no org token.
@@ -437,14 +503,39 @@ class PortalAPI(Domain):
         (:meth:`mint_app_token`) for the age and country it asserts: the claims ``ageYears``
         and ``country`` (ck-api v2.60.0), which become required once the platform admits
         players under 18.
+
+        ``queue_ticket`` is the ticket a refused try of this sign-in was handed
+        (``sign_in_queue_of(error).ticket``; 0.45.0, Application API v2.99.0). Leave it out on
+        the first try. It is sent only when it can be a ticket (a string of 1 to 512
+        characters), so a sign-in without one asks what 0.44.1 asked. A sign-in that is told
+        to wait has not spent its assertion: send the same one again while it lasts.
         """
-        payload = self._request(
+        payload = self._with_ticket(
             EXCHANGE_MANAGED_PLAYER_ASSERTION,
-            {"input": {"appId": bigint(app_id), "assertion": assertion}},
+            {"appId": bigint(app_id), "assertion": assertion},
+            queue_ticket,
         )
         token = _app_token(payload)
         self._session.set_token(token.token)
         return token
+
+    def _with_ticket(self, operation: Any, body: dict[str, Any], queue_ticket: object) -> Any:
+        """One sign-in, sent with its ticket when it has one that can be a ticket. An
+        Application API before v2.99.0 has no ``queueTicket`` field and refuses the request at
+        validation, in a text that repeats the request's input, the assertion or the joined
+        server id included. That refusal is dropped, never raised, logged or chained, and the
+        sign-in is sent once more without the ticket: it is then the request 0.44.1 sent."""
+        if not is_queue_ticket(queue_ticket):
+            return self._request(operation, {"input": body})
+        refused_the_field = False
+        try:
+            return self._request(operation, {"input": {**body, "queueTicket": queue_ticket}})
+        except (CrowdyHttpError, CrowdyGraphQLError) as error:
+            # Decided here, and the error is let go of here: nothing holds its text afterwards.
+            refused_the_field = _queue_ticket_field_refused(error)
+            if not refused_the_field:
+                raise
+        return self._request(operation, {"input": body})
 
     # ------------------------------------------------------------------ Minecraft sign-in
 
@@ -472,6 +563,7 @@ class PortalAPI(Domain):
         country: str,
         accepted_documents: Sequence[AcceptedLegalDocument | Mapping[str, Any]],
         parental_confirmation: bool | None = None,
+        queue_ticket: str | None = None,
     ) -> AppTokenResponse:
         """Sign a Minecraft player in to one of Crowded Kingdoms' own apps, and hold the app
         token (as :meth:`adopt_app_token` does). The API asks Mojang whether ``username``
@@ -493,6 +585,11 @@ class PortalAPI(Domain):
         ``LEGAL_ACCEPTANCE_REQUIRED`` when ``accepted_documents`` misses one
         (:func:`crowdypy.errors.legal_acceptance_required_of` lists them), and
         ``ORG_LEGAL_ACCEPTANCE_REQUIRED``.
+
+        ``queue_ticket`` is the ticket a refused try of this sign-in was handed
+        (``sign_in_queue_of(error).ticket``; 0.45.0, Application API v2.99.0). Leave it out on
+        the first try. It is sent only when it can be a ticket, so a sign-in without one asks
+        what 0.44.1 asked.
         """
         documents = []
         for document in accepted_documents:
@@ -502,23 +599,82 @@ class PortalAPI(Domain):
                 documents.append(
                     {"documentId": document["documentId"], "version": document["version"]}
                 )
-        payload = self._request(
+        payload = self._with_ticket(
             SIGN_IN_WITH_MINECRAFT,
             {
-                "input": {
-                    "appId": bigint(app_id),
-                    "username": username,
-                    "serverId": server_id,
-                    "birthDate": birth_date,
-                    "country": country,
-                    "acceptedDocuments": documents,
-                    **omit_none({"parentalConfirmation": parental_confirmation}),
-                }
+                "appId": bigint(app_id),
+                "username": username,
+                "serverId": server_id,
+                "birthDate": birth_date,
+                "country": country,
+                "acceptedDocuments": documents,
+                **omit_none({"parentalConfirmation": parental_confirmation}),
             },
+            queue_ticket,
         )
         token = _app_token(payload)
         self._session.set_token(token.token)
         return token
+
+    # ------------------------------------------------------------------ the sign-in line
+
+    def sign_in_queue(self, tickets: Sequence[object]) -> list[SignInQueuePlace]:
+        """Where sign-ins stand in the sign-in line (``signInQueue``; 0.45.0, Application API
+        v2.99.0): for each ticket a refused sign-in was handed
+        (:func:`crowdypy.errors.sign_in_queue_of`), how many are ahead, the wait estimated
+        now, and whether to try. It tries no sign-in, so it costs the platform far less than
+        one: a game server that holds many waiting players reads all their places with one
+        call a second, shows each player theirs, and sends the sign-in only for those that
+        are ``ready``.
+
+        The answer is in the order of ``tickets``, one place for each. ``ready``: try the
+        sign-in now, with the ticket. ``expired``: try it without the ticket. An entry that
+        cannot be a ticket (``None``, not a string, empty, or longer than 512 characters) is
+        answered as an expired one without being sent, and the rest are sent in their order,
+        so a player who holds no ticket is safe in the list. A string the platform does not
+        know answers as an expired one too. While the line is switched off, every ticket
+        answers ``ready``.
+
+        The list is read once, when the call is made. The answer is checked: a list of another
+        length, or an entry that is not a place, is refused whole with
+        :class:`crowdypy.errors.CrowdyProtocolError`, because a caller pairs places with
+        players by position. Its text names a position and a length, never a ticket.
+
+        It needs no credential. An address that reads far more than once a second is refused
+        ``RATE_LIMITED`` with ``extensions.retryAfterMs``. Send only tickets the platform
+        handed your own sign-ins.
+
+        :raises ValueError: for more than :data:`SIGN_IN_QUEUE_MAX_TICKETS` tickets, before
+            any request. The message names the count and no ticket.
+        """
+        asked = list(tickets)
+        if len(asked) > SIGN_IN_QUEUE_MAX_TICKETS:
+            raise ValueError(
+                f"portal.sign_in_queue reads at most {SIGN_IN_QUEUE_MAX_TICKETS} tickets a "
+                f"call, and was given {len(asked)}: ask in several calls"
+            )
+        sent = [ticket for ticket in asked if is_queue_ticket(ticket)]
+        sent_at = [index for index, ticket in enumerate(asked) if is_queue_ticket(ticket)]
+        places = [SignInQueuePlace(expired=True) for _ in asked]
+        if not sent:
+            return places
+        answered = self._request(SIGN_IN_QUEUE, {"tickets": sent})
+        if not isinstance(answered, list) or len(answered) != len(sent):
+            got = f"{len(answered)} places" if isinstance(answered, list) else "no list"
+            raise CrowdyProtocolError(
+                f"signInQueue was asked about {len(sent)} tickets and was answered {got}: "
+                "no place is used"
+            )
+        for position, entry in enumerate(answered):
+            place = _sign_in_queue_place(entry)
+            if place is None:
+                raise CrowdyProtocolError(
+                    f"signInQueue's answer {position} of {len(sent)} (the ticket at index "
+                    f"{sent_at[position]}, {len(sent[position])} characters) is not a place: "
+                    "no place is used"
+                )
+            places[sent_at[position]] = place
+        return places
 
     def refresh(
         self, current_server: CurrentServer | Mapping[str, Any] | None = None

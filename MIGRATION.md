@@ -3,6 +3,33 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.45.0
+
+Nothing in your code has to change: 0.45.0 adds calls and changes none, and a program written for 0.44.1
+runs as it is, against the same Application API. The vendored core is CrowdyCPP 0.99.0 and the pin is
+CrowdyJS 18.45.0.
+
+When more players sign in than the platform can take at that moment, a managed player's sign-in is refused
+`PLATFORM_BUSY` with a place in a line, an estimated wait, and a ticket (Application API v2.99.0). A program
+that does nothing about it still works: it is told `PLATFORM_BUSY`, as before, and a try without a ticket
+keeps its place. What 0.45.0 adds lets a game show the wait:
+
+| New | What it does |
+| --- | --- |
+| `sign_in_queue_of(error)` | Reads a refused sign-in's `ticket`, `place`, `estimated_wait_ms`, `line`, `retry_after_ms` and `new_challenge`; `None` for any other error. `platform_busy_of` is unchanged |
+| `queue_ticket=` on `portal.exchange_managed_player_assertion` and `portal.sign_in_with_minecraft` | Sends the ticket with the next try. Sent only for a string of 1 to 512 characters |
+| `portal.sign_in_queue(tickets)` | Up to 1,000 tickets' places in one call, for a server that holds many waiting players |
+| `wait_in_sign_in_line(sign_in, ...)`, and `crowdypy.sync.wait_in_sign_in_line` | Tries, reports the place (`on_place`), waits the time the platform asked (200 ms at least, 30 seconds at most), and tries again with the ticket |
+
+- A sign-in that is given no ticket sends exactly what 0.44.1 sent. `sign_in_queue`, and a sign-in that sends a
+  ticket, need Application API v2.99.0. Against an older API a sign-in that carried a ticket is refused at
+  validation; the SDK drops that refusal, which repeats the request, and sends the sign-in once more without
+  the ticket.
+- The line is switched on or off for a whole environment. While it is off, no place arrives:
+  `sign_in_queue_of` answers `None`, the helper waits on a busy answer as the platform asks, and
+  `sign_in_queue` answers every ticket `ready`.
+- `sign_in_queue` does not answer a line yet: the published schema has no such field.
+
 ## 0.44.1
 
 Nothing in your code changes: no call, argument, type, or default differs from 0.44.0, and it needs the

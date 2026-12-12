@@ -490,6 +490,50 @@ whether its CrowdyCPP version can leave dev.
   the README's first `**vX.Y.Z` line and MIGRATION's first heading are 0.42.1's, above
   0.42.0's, which stay.
 
+## The sign-in line (0.45.0, CrowdyCPP 0.99.0, CrowdyJS 18.45.0)
+
+Branch `feat/sign-in-line`. CrowdyJS 18.45.0 is the reference, rule for rule, with its
+security review's five findings carried from the start.
+
+- **`sign_in_queue_of`** (`errors.py`) is the one reader of the refusal: a `PLATFORM_BUSY`
+  whose `extensions.queue` carries a ticket. `line` is a short upper-case word or `None`, and
+  `MOJANG` for `extensions.reason` "mojang". `CrowdySignInQueue`'s repr shows the ticket's
+  length, never the ticket. `platform_busy_of` is unchanged.
+- **`is_queue_ticket` (`errors.py`, not in `__all__`) is the one check of what a ticket is**:
+  a string of 1 to 512 characters. The reader, the two sign-ins and `portal.sign_in_queue`
+  ask it. No message holds a ticket: a message names a count, a position and a length.
+- **`queue_ticket` is put in a request only for a ticket** (`PortalAPI._with_ticket`), so a
+  sign-in without one sends what 0.44.1 sent.
+- **A sign-in that carried a ticket and is refused because the API has no such field is sent
+  once more without it, and the first error is dropped.** The `except` block only decides;
+  the second request is made after it, so the dropped error is neither the cause nor the
+  context of what the second one raises (a test holds `__context__ is None`). An
+  Application API before v2.99.0 answers HTTP 400 `BAD_USER_INPUT` with a text that repeats
+  the whole input, and `CrowdyHttpError` puts the body in its message.
+- **`portal.sign_in_queue`** copies the list, sends the entries that can be tickets in their
+  order, answers the others as expired, and checks the answer, else `CrowdyProtocolError`.
+  It does not select `line`: the published schema has no such field.
+- **`wait_in_sign_in_line`** lives in `domains/sign_in_line.py` so that `unasync.py`
+  generates its blocking twin (`crowdypy.sync.wait_in_sign_in_line`). The wait on one answer
+  is `max(200, retry_wait_ms(hint))`, and 1,000 to 1,100 ms when a busy answer named none.
+  Only `PLATFORM_BUSY` is waited on. It is ended by cancelling its task or by `should_stop`
+  (asked every 100 ms of a wait); the twin has `should_stop` only. It does not cut a try in
+  flight short at `max_wait_ms`: a domain module may use nothing of asyncio but `sleep`.
+  The clock, the sleep and the random number are module names (`_now_ms`, `sleep`,
+  `_spread`) that tests replace; none is an argument.
+- **A caller's callback that may be a coroutine function goes through `settle`**
+  (`domains/_base.py`): in the blocking twin `if inspect.isawaitable(told)` on a value typed
+  `None` is an unreachable statement, and mypy refuses it.
+- **Run mypy the way CI does before a push:** `uv sync --frozen --group dev
+  --no-install-project` into a scratch environment, then `uv run --no-sync mypy`. With the
+  project installed, `crowdypy._sync` is read from the installed copy and its errors are not
+  reported; CI's lint job failed on the first push of this branch for that reason.
+- **Not wrapped:** `mintManagedPlayerToken`, as before.
+- Tests: `tests/unit/domains/test_sign_in_line.py`.
+- **Both pins name pull request heads until `dev/v18.45.0` and `dev/v0.99.0` exist**
+  (`check_pin_tiers` is red until then): re-derive both from the tags before this leaves
+  draft.
+
 ## CrowdyCPP 0.98.1 (0.44.1)
 
 0.44.1 is 0.44.0 with CrowdyCPP 0.98.1 vendored and the pin at CrowdyJS 18.44.1. **0.43.0
