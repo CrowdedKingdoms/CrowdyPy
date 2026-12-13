@@ -6,7 +6,7 @@
   "description": "Offline parity and schema maintenance tools for CrowdyCPP",
   "crowdyjsParityTarget": {
     "version": "18.45.0",
-    "commit": "064c05c8d0fa9564f9f708d10952da83b6fb2158"
+    "commit": "76f20bfb438b00344904f826b71e340b824488a4"
   },
   "scripts": {
     "codegen": "node scripts/codegen.mjs",
