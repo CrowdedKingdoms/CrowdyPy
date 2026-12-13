@@ -58,7 +58,8 @@ struct SignInLineTry {
   int attempt = 1;
   /// Hand these to the sign-in (PortalAPI::exchangeManagedPlayerAssertion(app, assertion,
   /// ticket, options)): they carry a CancelToken that ends this try when the wait is
-  /// cancelled and when `maxWaitMs` has passed, so a request in flight does not outlast it.
+  /// cancelled (and, in the polled SignInLine, when `maxWaitMs` has passed during tick()),
+  /// so a request in flight does not outlast a cancel.
   graphql::RequestOptions options;
 };
 
@@ -86,8 +87,10 @@ struct SignInLineOptions {
   /// middle of a wait or a try.
   std::optional<graphql::CancelToken> cancel;
   /// The longest to wait in all, in milliseconds. When the next wait would pass it, the last
-  /// busy refusal is the answer, so the caller still reads the place from it. A try still in
-  /// flight when it passes is ended through SignInLineTry::options.
+  /// busy refusal is the answer, so the caller still reads the place from it. In the polled
+  /// SignInLine, a try still in flight when it passes is ended on the next tick() through
+  /// SignInLineTry::options; the blocking waitInSignInLine() checks maxWaitMs between tries
+  /// and relies on GraphQLClientConfig::timeoutMs to bound each individual HTTP request.
   std::int64_t maxWaitMs = kSignInLineDefaultMaxWaitMs;
   /// The clock the waits are measured on; the system's when null. An engine gives its own.
   const core::IClock* clock = nullptr;
@@ -276,7 +279,8 @@ class SignInLine {
       s.nextTryAtMs.reset();
       s.attempt += 1;
       s.tryInFlight = true;
-      s.attemptCancel = graphql::CancelToken();
+      s.attemptCancel = s.options.cancel ? graphql::CancelToken::linked(*s.options.cancel)
+                                         : graphql::CancelToken();
       SignInLineTry attempt;
       attempt.queueTicket = s.queueTicket;
       attempt.newChallenge = s.newChallenge;

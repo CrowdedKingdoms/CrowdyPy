@@ -831,8 +831,17 @@ class PortalAPI : public DomainBase {
                    std::function<void(graphql::GraphQLOutcome, AppTokenResponse)> cb) const {
     const bool carries = graphql::isQueueTicket(queueTicket);
     auto scope = asyncScope_;
-    auto finish = [scope, auth = auth_, cb = std::move(cb)](graphql::GraphQLOutcome out) mutable {
+    auto finish = [scope, auth = auth_, cancel = options.cancel, cb = std::move(cb)](
+                      graphql::GraphQLOutcome out) mutable {
       scope->run([&] {
+        if (cancel && cancel->cancelled()) {
+          graphql::GraphQLOutcome cancelled;
+          cancelled.status = Errc::Cancelled;
+          cancelled.kind = graphql::GraphQLErrorKind::Cancelled;
+          cancelled.errorMessage = "request cancelled";
+          cb(std::move(cancelled), AppTokenResponse{});
+          return;
+        }
         AppTokenResponse r{};
         if (out.ok()) {
           r = AppTokenResponse::fromJson(onlyField(out.data));
@@ -852,6 +861,10 @@ class PortalAPI : public DomainBase {
         [weak = std::weak_ptr<graphql::GraphQLClient>(gql_), document = std::string(document),
          operationName = std::string(operationName), vars = std::move(vars), options,
          finish = std::move(finish)](graphql::GraphQLOutcome out) mutable {
+          if (options.cancel && options.cancel->cancelled()) {
+            finish(std::move(out));
+            return;
+          }
           if (queueTicketFieldRefused(out)) {
             if (auto gql = weak.lock()) {
               gql->requestAsync(document, vars(false), operationName, options, std::move(finish));

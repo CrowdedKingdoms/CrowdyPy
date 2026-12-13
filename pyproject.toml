@@ -124,9 +124,9 @@ commit = "0692dd0f04615b43bab0438809f5a2bbe16fc216"
 
 [tool.crowdypy.crowdycpp]
 version = "0.99.0"
-tag = "b4d1cfe21b03f62f737685ac4f3f47a7c615080b"
-commit = "b4d1cfe21b03f62f737685ac4f3f47a7c615080b"
-tree-sha256 = "811281255745b9d7c82fc6d88f3b6e835739f4b88f1abee7db152d8d2b41bfee"
+tag = "dev/v0.99.0"
+commit = "38188aeb568a3dc3aa78f5baf0f6c7e6578a2966"
+tree-sha256 = "219410ab10e3b55f7a6d0241d7e7e7497cf4eb7a4dbcea005474bc400271c0c2"
 
 # schema.gql and operations/ are CrowdyJS's, copied from the commit pinned above by
 # scripts/schema_sync.py, which records these hashes and re-derives them in CI.
