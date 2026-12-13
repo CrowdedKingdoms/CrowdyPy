@@ -284,6 +284,20 @@ _LAZY: dict[str, str] = {
     "UNREACHABLE_ADDRESSES_MAX": "crowdypy.reach",
     "UNREACHABLE_ADDRESS_FORGET_MS": "crowdypy.reach",
     "REDISCOVER_PROBE_TIMEOUT_MS": "crowdypy.rediscover",
+    # the sign-in line (0.45.0, Application API v2.99.0)
+    "CrowdySignInQueue": "crowdypy.errors",
+    "QUEUE_TICKET_MAX_CHARS": "crowdypy.errors",
+    "SignInLine": "crowdypy.errors",
+    "sign_in_queue_of": "crowdypy.errors",
+    "SIGN_IN_QUEUE_MAX_TICKETS": "crowdypy.domains.portal",
+    "SignInQueuePlace": "crowdypy.domains.portal",
+    "SIGN_IN_LINE_DEFAULT_MAX_WAIT_MS": "crowdypy.domains.sign_in_line",
+    "SIGN_IN_LINE_DEFAULT_WAIT_MS": "crowdypy.domains.sign_in_line",
+    "SIGN_IN_LINE_MIN_WAIT_MS": "crowdypy.domains.sign_in_line",
+    "SignInLinePlace": "crowdypy.domains.sign_in_line",
+    "SignInLineStopped": "crowdypy.domains.sign_in_line",
+    "SignInLineTry": "crowdypy.domains.sign_in_line",
+    "wait_in_sign_in_line": "crowdypy.domains.sign_in_line",
 }
 _SUBMODULES = {
     "codecs",
@@ -512,6 +526,9 @@ if TYPE_CHECKING:
         PlayerWalletAPI as PlayerWalletAPI,
     )
     from crowdypy.domains.portal import (
+        SIGN_IN_QUEUE_MAX_TICKETS as SIGN_IN_QUEUE_MAX_TICKETS,
+    )
+    from crowdypy.domains.portal import (
         AcceptedLegalDocument as AcceptedLegalDocument,
     )
     from crowdypy.domains.portal import (
@@ -539,6 +556,9 @@ if TYPE_CHECKING:
         PortalConsentRequiredError as PortalConsentRequiredError,
     )
     from crowdypy.domains.portal import (
+        SignInQueuePlace as SignInQueuePlace,
+    )
+    from crowdypy.domains.portal import (
         default_hosted_sign_in_url as default_hosted_sign_in_url,
     )
     from crowdypy.domains.portal import (
@@ -561,6 +581,27 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.shared_environment import (
         SharedEnvironmentAPI as SharedEnvironmentAPI,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SIGN_IN_LINE_DEFAULT_MAX_WAIT_MS as SIGN_IN_LINE_DEFAULT_MAX_WAIT_MS,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SIGN_IN_LINE_DEFAULT_WAIT_MS as SIGN_IN_LINE_DEFAULT_WAIT_MS,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SIGN_IN_LINE_MIN_WAIT_MS as SIGN_IN_LINE_MIN_WAIT_MS,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SignInLinePlace as SignInLinePlace,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SignInLineStopped as SignInLineStopped,
+    )
+    from crowdypy.domains.sign_in_line import (
+        SignInLineTry as SignInLineTry,
+    )
+    from crowdypy.domains.sign_in_line import (
+        wait_in_sign_in_line as wait_in_sign_in_line,
     )
     from crowdypy.domains.state import (
         StateAPI as StateAPI,
@@ -669,6 +710,9 @@ if TYPE_CHECKING:
         PLATFORM_BUSY_CODE as PLATFORM_BUSY_CODE,
     )
     from crowdypy.errors import (
+        QUEUE_TICKET_MAX_CHARS as QUEUE_TICKET_MAX_CHARS,
+    )
+    from crowdypy.errors import (
         SAFETY_LOG_REQUIRED_CODE as SAFETY_LOG_REQUIRED_CODE,
     )
     from crowdypy.errors import (
@@ -748,6 +792,9 @@ if TYPE_CHECKING:
         CrowdyReplicationError as CrowdyReplicationError,
     )
     from crowdypy.errors import (
+        CrowdySignInQueue as CrowdySignInQueue,
+    )
+    from crowdypy.errors import (
         CrowdyTerritoryNotSupported as CrowdyTerritoryNotSupported,
     )
     from crowdypy.errors import (
@@ -758,6 +805,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.errors import (
         GridScopeError as GridScopeError,
+    )
+    from crowdypy.errors import (
+        SignInLine as SignInLine,
     )
     from crowdypy.errors import (
         access_refusal_of as access_refusal_of,
@@ -835,6 +885,9 @@ if TYPE_CHECKING:
     )
     from crowdypy.errors import (
         safety_moderator_required_of as safety_moderator_required_of,
+    )
+    from crowdypy.errors import (
+        sign_in_queue_of as sign_in_queue_of,
     )
     from crowdypy.errors import (
         social_limit_reached_of as social_limit_reached_of,
