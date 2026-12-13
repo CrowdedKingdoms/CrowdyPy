@@ -1,12 +1,12 @@
 {
   "name": "crowdycpp-maintainer-tools",
-  "version": "0.98.1",
+  "version": "0.99.0",
   "private": true,
   "type": "module",
   "description": "Offline parity and schema maintenance tools for CrowdyCPP",
   "crowdyjsParityTarget": {
-    "version": "18.44.1",
-    "commit": "754c823e573a96983f5e1704242a406c9db2abd4"
+    "version": "18.45.0",
+    "commit": "064c05c8d0fa9564f9f708d10952da83b6fb2158"
   },
   "scripts": {
     "codegen": "node scripts/codegen.mjs",
