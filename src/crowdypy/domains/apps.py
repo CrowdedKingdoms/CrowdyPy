@@ -338,6 +338,15 @@ class AppsAPI(Domain):
         result: dict[str, Any] = await self._request(ops.ARCHIVE_APP, {"appId": bigint(app_id)})
         return result
 
+    async def set_agent_policy(
+        self, input: inputs.SetAppAgentPolicyInput | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Configure whether organization AI agents (``allowOrgAgents``) and external
+        person-owned AI agents (``allowExternalAgents``) may enter this app, and optionally
+        assign ``agentDefaultTierId``. Requires ``manage_apps``."""
+        result: dict[str, Any] = await self._request(ops.SET_APP_AGENT_POLICY, {"input": input})
+        return result
+
     async def compute_budget(self, app_id: str | int) -> dict[str, Any] | None:
         """The app's compute allowance, or ``None`` when none is set (its ck-exec code is
         then never paused for budget). App admin."""

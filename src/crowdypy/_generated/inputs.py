@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: 4714b73119a942e671338b37299fceb98784bc36403449fa2f4e704c52a1f398
+schema.gql sha256: d50fb7916d85b286312524ae951a0676f090d728a21f60b6a81037784ac485a7
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 import msgspec
 from msgspec import UNSET, UnsetType
 
-from crowdypy._generated.enums import AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, SeatState, ServerState, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
+from crowdypy._generated.enums import AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, SeatState, ServerState, SignInQueueSwitchSource, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
 
 
 class AcceptedDocumentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'document_id': 'documentId'}):
@@ -240,6 +240,14 @@ class CreateActorInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename=
     public_state: str | None | UnsetType = UNSET
 
 
+class CreateAgentCredentialInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'app_ids': 'appIds', 'expires_at': 'expiresAt'}):
+    'Create a revocable `cka_` sign-in credential for a person-owned or org-owned AI agent.'
+    agent_user_id: str
+    label: str | None | UnsetType = UNSET
+    app_ids: list[str] | None | UnsetType = UNSET
+    expires_at: str | None | UnsetType = UNSET
+
+
 class CreateAppInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'org_id': 'orgId'}):
     'Input payload for creating a new app.'
     org_id: str
@@ -319,6 +327,12 @@ class CreateGroupRoleInput(msgspec.Struct, kw_only=True, omit_defaults=True, ren
     role_name: str
     permissions: list[str] | None | UnsetType = UNSET
     rank: int | None | UnsetType = UNSET
+
+
+class CreateMyAgentInput(msgspec.Struct, kw_only=True, omit_defaults=True):
+    'Create a new person-owned AI agent under the signed-in adult account.'
+    gamertag: str
+    disambiguation: str | None | UnsetType = UNSET
 
 
 class CreateOrgRoleInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'org_id': 'orgId', 'role_name': 'roleName'}):
@@ -743,9 +757,10 @@ class LoginUserInput(msgspec.Struct, kw_only=True, omit_defaults=True):
     password: str
 
 
-class ManagedPlayerSpecInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'external_id': 'externalId'}):
+class ManagedPlayerSpecInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'external_id': 'externalId', 'is_agent': 'isAgent'}):
     external_id: str
     gamertag: str | None | UnsetType = UNSET
+    is_agent: bool | None | UnsetType = UNSET
 
 
 class MintAppTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId'}):
@@ -760,7 +775,7 @@ class MintGridTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, renam
     ttl_seconds: int | None | UnsetType = UNSET
 
 
-class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'external_id': 'externalId', 'session_ttl_seconds': 'sessionTtlSeconds', 'age_years': 'ageYears', 'queue_ticket': 'queueTicket'}):
+class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'external_id': 'externalId', 'session_ttl_seconds': 'sessionTtlSeconds', 'age_years': 'ageYears', 'is_agent': 'isAgent', 'queue_ticket': 'queueTicket'}):
     app_id: str
     external_id: str
     gamertag: str | None | UnsetType = UNSET
@@ -768,6 +783,7 @@ class MintManagedPlayerTokenInput(msgspec.Struct, kw_only=True, omit_defaults=Tr
     age_years: int | None | UnsetType = UNSET
     country: str | None | UnsetType = UNSET
     region: str | None | UnsetType = UNSET
+    is_agent: bool | None | UnsetType = UNSET
     queue_ticket: str | None | UnsetType = UNSET
 
 
@@ -997,6 +1013,29 @@ class SetAllowancePoolInput(msgspec.Struct, kw_only=True, omit_defaults=True, re
     reason: str
 
 
+class SetApiCallLimitInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'calls_per_minute': 'callsPerMinute'}):
+    "The tier's limit on calls that are not metered: its switch, its number, or both."
+    enabled: bool | None | UnsetType = UNSET
+    calls_per_minute: int | None | UnsetType = UNSET
+    reason: str
+
+
+class SetApiUsageMeasureInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'sent_from': 'sentFrom'}):
+    'The date from which calls to the Application API are billed as they were sent.'
+    sent_from: str | None | UnsetType = UNSET
+    off: bool | None | UnsetType = UNSET
+    reason: str
+
+
+class SetAppAgentPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'allow_org_agents': 'allowOrgAgents', 'allow_external_agents': 'allowExternalAgents', 'agent_default_tier_id': 'agentDefaultTierId', 'clear_agent_default_tier': 'clearAgentDefaultTier'}):
+    'Update an application’s AI agent admission policy. Disabling a class immediately ends active app tokens for that class of agents on GraphQL, realtime servers and ck-exec.'
+    app_id: str
+    allow_org_agents: bool | None | UnsetType = UNSET
+    allow_external_agents: bool | None | UnsetType = UNSET
+    agent_default_tier_id: str | None | UnsetType = UNSET
+    clear_agent_default_tier: bool | None | UnsetType = UNSET
+
+
 class SetAppClientSettingsInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'redirect_uris': 'redirectUris', 'client_type': 'clientType', 'launch_url': 'launchUrl'}):
     "Register/update an app's OAuth client settings for the portal handoff (requires manage_apps on the app)."
     app_id: str
@@ -1171,6 +1210,14 @@ class SetMemberRolesInput(msgspec.Struct, kw_only=True, omit_defaults=True, rena
     role_ids: list[str]
 
 
+class SetOrgApiCallLimitInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'org_id': 'orgId', 'calls_per_minute': 'callsPerMinute'}):
+    "An organization's own number of calls a minute that are not metered, or its return to the tier's."
+    org_id: str
+    calls_per_minute: int | None | UnsetType = UNSET
+    clear: bool | None | UnsetType = UNSET
+    reason: str
+
+
 class SetOrgComputeCeilingInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'org_id': 'orgId', 'max_instances': 'maxInstances', 'max_reserved_mb': 'maxReservedMb'}):
     "An organization's own compute ceiling, or its return to the platform's default."
     org_id: str
@@ -1273,6 +1320,13 @@ class SetSeatPlanRevokedInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     reason: str
 
 
+class SetServerCallBillingInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'from_': 'from'}):
+    "The date from which the calls an organization's own servers make, naming an app, are billed."
+    from_: str | None | UnsetType = UNSET
+    off: bool | None | UnsetType = UNSET
+    reason: str
+
+
 class SetTeamPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'creation_policy': 'creationPolicy', 'default_membership_policy': 'defaultMembershipPolicy', 'max_members': 'maxMembers', 'max_groups_per_user': 'maxGroupsPerUser'}):
     'Set the per-app team creation/membership policy (app-admin only).'
     app_id: str
@@ -1303,6 +1357,12 @@ class SetTerritoryPolicyInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     status: str
     min_age: int | None | UnsetType = UNSET
     reason: str
+
+
+class SignInAgentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'session_ttl_seconds': 'sessionTtlSeconds'}):
+    'Sign an AI agent into an application using its `cka_` credential in the Authorization header.'
+    app_id: str
+    session_ttl_seconds: int | None | UnsetType = UNSET
 
 
 class SignInWithMinecraftInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'server_id': 'serverId', 'birth_date': 'birthDate', 'parental_confirmation': 'parentalConfirmation', 'accepted_documents': 'acceptedDocuments', 'queue_ticket': 'queueTicket'}):
@@ -1468,6 +1528,14 @@ class UpdateManagedPlayerInput(msgspec.Struct, kw_only=True, omit_defaults=True,
     disabled: bool | None | UnsetType = UNSET
 
 
+class UpdateMyAgentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'user_id': 'userId'}):
+    'Update a person-owned AI agent’s display name or disable/enable state.'
+    user_id: str
+    gamertag: str | None | UnsetType = UNSET
+    disambiguation: str | None | UnsetType = UNSET
+    disabled: bool | None | UnsetType = UNSET
+
+
 class UpdateOrgRoleInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'role_name': 'roleName'}):
     role_name: str | None | UnsetType = UNSET
     description: str | None | UnsetType = UNSET
@@ -1568,6 +1636,7 @@ __all__ = [
     'CompleteLoginLinkInput',
     'CreateAccessTierInput',
     'CreateActorInput',
+    'CreateAgentCredentialInput',
     'CreateAppInput',
     'CreateAvatarInput',
     'CreateChannelInput',
@@ -1576,6 +1645,7 @@ __all__ = [
     'CreateGridChannelInput',
     'CreateGridInput',
     'CreateGroupRoleInput',
+    'CreateMyAgentInput',
     'CreateOrgRoleInput',
     'CreateOrgTokenInput',
     'CreateOrganizationInput',
@@ -1660,6 +1730,9 @@ __all__ = [
     'SaveCrowdyStudioProjectMetadataInput',
     'SeatOfPlanInput',
     'SetAllowancePoolInput',
+    'SetApiCallLimitInput',
+    'SetApiUsageMeasureInput',
+    'SetAppAgentPolicyInput',
     'SetAppClientSettingsInput',
     'SetAppReservedThroughputInput',
     'SetChannelPolicyInput',
@@ -1680,6 +1753,7 @@ __all__ = [
     'SetHostedGameListingInput',
     'SetLegalHoldInput',
     'SetMemberRolesInput',
+    'SetOrgApiCallLimitInput',
     'SetOrgComputeCeilingInput',
     'SetOrgFreeTierAgreementInput',
     'SetOrgManagedPlayerSettingsInput',
@@ -1689,10 +1763,12 @@ __all__ = [
     'SetQuotaInput',
     'SetRateCardInput',
     'SetSeatPlanRevokedInput',
+    'SetServerCallBillingInput',
     'SetTeamPolicyInput',
     'SetTebexSeatPackageInput',
     'SetTebexSeatsInput',
     'SetTerritoryPolicyInput',
+    'SignInAgentInput',
     'SignInWithMinecraftInput',
     'SingleActorMessageInput',
     'SocialLoginCompleteInput',
@@ -1713,6 +1789,7 @@ __all__ = [
     'UpdateGamertagInput',
     'UpdateGroupRoleInput',
     'UpdateManagedPlayerInput',
+    'UpdateMyAgentInput',
     'UpdateOrgRoleInput',
     'UpdateOrgTokenInput',
     'UpdateTeamInput',

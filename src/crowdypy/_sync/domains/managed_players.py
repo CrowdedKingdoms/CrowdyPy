@@ -90,6 +90,7 @@ class ManagedPlayersAPI(Domain):
         search: str | None = None,
         first: int | None = None,
         after: str | None = None,
+        is_agent: bool | None = None,
     ) -> dict[str, Any]:
         """The organization's players in the order they were created, a page at a time
         (``first`` defaults to 50, at most 200). ``search`` matches the start of an external id
@@ -97,7 +98,15 @@ class ManagedPlayersAPI(Domain):
         ``None`` on the last page."""
         result: dict[str, Any] = self._request(
             ops.MANAGED_PLAYERS,
-            omit_none({"orgId": bigint(org_id), "search": search, "first": first, "after": after}),
+            omit_none(
+                {
+                    "orgId": bigint(org_id),
+                    "search": search,
+                    "first": first,
+                    "after": after,
+                    "isAgent": is_agent,
+                }
+            ),
         )
         return result
 

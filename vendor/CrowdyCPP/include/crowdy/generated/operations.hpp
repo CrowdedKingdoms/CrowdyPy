@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: 53c9bf577370fc3d313926c8b4cd10eefac61cb60d5a1f7e3370a26d855f520a
-// operations sha256: 1d2eb22d0198f4539b5a019d6c38a160d06400eb601ec88397963e615efd4128
+// schema.gql sha256: aa25d7d2e78c6fea6e323ba38cebcf3a0621bcb960ad3996b7fcf4a453fc0de0
+// operations sha256: a3bc2c01cb52f24ea4dfe4eabc7b15581e06d3facce2c25d8c47a8f3bc7f6b51
 
 #pragma once
 
@@ -300,6 +300,274 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
 }
 
 }  // namespace actors
+
+namespace agents {
+
+/// agents/Agents.graphql
+inline constexpr std::string_view kAgentsDocument = R"gql(fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  createdAt
+}
+
+fragment AgentCredentialFields on AgentCredential {
+  agentCredentialId
+  agentUserId
+  ownerUserId
+  orgId
+  label
+  appIds
+  isActive
+  expiresAt
+  lastUsedAt
+  revokedAt
+  createdAt
+}
+
+query MyAgents {
+  myAgents {
+    ...AgentAccountFields
+  }
+}
+
+query MyAgent($userId: BigInt!) {
+  myAgent(userId: $userId) {
+    ...AgentAccountFields
+  }
+}
+
+mutation CreateMyAgent($input: CreateMyAgentInput!) {
+  createMyAgent(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+mutation UpdateMyAgent($input: UpdateMyAgentInput!) {
+  updateMyAgent(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+mutation EndMyAgentSessions($userId: BigInt!) {
+  endMyAgentSessions(userId: $userId)
+}
+
+mutation DeleteMyAgent($userId: BigInt!) {
+  deleteMyAgent(userId: $userId)
+}
+
+query AgentCredentials($agentUserId: BigInt!) {
+  agentCredentials(agentUserId: $agentUserId) {
+    ...AgentCredentialFields
+  }
+}
+
+mutation CreateAgentCredential($input: CreateAgentCredentialInput!) {
+  createAgentCredential(input: $input) {
+    credential {
+      ...AgentCredentialFields
+    }
+    secret
+  }
+}
+
+mutation RevokeAgentCredential($agentCredentialId: BigInt!, $endSessions: Boolean) {
+  revokeAgentCredential(agentCredentialId: $agentCredentialId, endSessions: $endSessions)
+}
+
+mutation SignInAgent($input: SignInAgentInput!) {
+  signInAgent(input: $input) {
+    token
+    gameTokenId
+    userId
+    appId
+    expiresAt
+    applicationApiUrl
+    applicationApiWsUrl
+    gameApiUrl: applicationApiUrl
+    gameApiWsUrl: applicationApiWsUrl
+    discoveryUrl
+    launchUrl
+    playerPass
+    runtimeGate {
+      status
+      reason
+    }
+  }
+})gql";
+inline constexpr std::string_view kMyAgentsIsolatedDocument = R"gql(query MyAgents {
+  myAgents {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  createdAt
+})gql";
+inline constexpr std::string_view kMyAgentsOperationName = "MyAgents";
+inline constexpr std::string_view kMyAgentIsolatedDocument = R"gql(query MyAgent($userId: BigInt!) {
+  myAgent(userId: $userId) {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  createdAt
+})gql";
+inline constexpr std::string_view kMyAgentOperationName = "MyAgent";
+inline constexpr std::string_view kCreateMyAgentIsolatedDocument = R"gql(mutation CreateMyAgent($input: CreateMyAgentInput!) {
+  createMyAgent(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  createdAt
+})gql";
+inline constexpr std::string_view kCreateMyAgentOperationName = "CreateMyAgent";
+inline constexpr std::string_view kUpdateMyAgentIsolatedDocument = R"gql(mutation UpdateMyAgent($input: UpdateMyAgentInput!) {
+  updateMyAgent(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  createdAt
+})gql";
+inline constexpr std::string_view kUpdateMyAgentOperationName = "UpdateMyAgent";
+inline constexpr std::string_view kEndMyAgentSessionsIsolatedDocument = R"gql(mutation EndMyAgentSessions($userId: BigInt!) {
+  endMyAgentSessions(userId: $userId)
+})gql";
+inline constexpr std::string_view kEndMyAgentSessionsOperationName = "EndMyAgentSessions";
+inline constexpr std::string_view kDeleteMyAgentIsolatedDocument = R"gql(mutation DeleteMyAgent($userId: BigInt!) {
+  deleteMyAgent(userId: $userId)
+})gql";
+inline constexpr std::string_view kDeleteMyAgentOperationName = "DeleteMyAgent";
+inline constexpr std::string_view kAgentCredentialsIsolatedDocument = R"gql(query AgentCredentials($agentUserId: BigInt!) {
+  agentCredentials(agentUserId: $agentUserId) {
+    ...AgentCredentialFields
+  }
+}
+
+fragment AgentCredentialFields on AgentCredential {
+  agentCredentialId
+  agentUserId
+  ownerUserId
+  orgId
+  label
+  appIds
+  isActive
+  expiresAt
+  lastUsedAt
+  revokedAt
+  createdAt
+})gql";
+inline constexpr std::string_view kAgentCredentialsOperationName = "AgentCredentials";
+inline constexpr std::string_view kCreateAgentCredentialIsolatedDocument = R"gql(mutation CreateAgentCredential($input: CreateAgentCredentialInput!) {
+  createAgentCredential(input: $input) {
+    credential {
+      ...AgentCredentialFields
+    }
+    secret
+  }
+}
+
+fragment AgentCredentialFields on AgentCredential {
+  agentCredentialId
+  agentUserId
+  ownerUserId
+  orgId
+  label
+  appIds
+  isActive
+  expiresAt
+  lastUsedAt
+  revokedAt
+  createdAt
+})gql";
+inline constexpr std::string_view kCreateAgentCredentialOperationName = "CreateAgentCredential";
+inline constexpr std::string_view kRevokeAgentCredentialIsolatedDocument = R"gql(mutation RevokeAgentCredential($agentCredentialId: BigInt!, $endSessions: Boolean) {
+  revokeAgentCredential(
+    agentCredentialId: $agentCredentialId
+    endSessions: $endSessions
+  )
+})gql";
+inline constexpr std::string_view kRevokeAgentCredentialOperationName = "RevokeAgentCredential";
+inline constexpr std::string_view kSignInAgentIsolatedDocument = R"gql(mutation SignInAgent($input: SignInAgentInput!) {
+  signInAgent(input: $input) {
+    token
+    gameTokenId
+    userId
+    appId
+    expiresAt
+    applicationApiUrl
+    applicationApiWsUrl
+    gameApiUrl: applicationApiUrl
+    gameApiWsUrl: applicationApiWsUrl
+    discoveryUrl
+    launchUrl
+    playerPass
+    runtimeGate {
+      status
+      reason
+    }
+  }
+})gql";
+inline constexpr std::string_view kSignInAgentOperationName = "SignInAgent";
+
+inline constexpr std::string_view documentFor(std::string_view operationName) {
+  if (operationName == "MyAgents") return kMyAgentsIsolatedDocument;
+  if (operationName == "MyAgent") return kMyAgentIsolatedDocument;
+  if (operationName == "CreateMyAgent") return kCreateMyAgentIsolatedDocument;
+  if (operationName == "UpdateMyAgent") return kUpdateMyAgentIsolatedDocument;
+  if (operationName == "EndMyAgentSessions") return kEndMyAgentSessionsIsolatedDocument;
+  if (operationName == "DeleteMyAgent") return kDeleteMyAgentIsolatedDocument;
+  if (operationName == "AgentCredentials") return kAgentCredentialsIsolatedDocument;
+  if (operationName == "CreateAgentCredential") return kCreateAgentCredentialIsolatedDocument;
+  if (operationName == "RevokeAgentCredential") return kRevokeAgentCredentialIsolatedDocument;
+  if (operationName == "SignInAgent") return kSignInAgentIsolatedDocument;
+  return {};
+}
+
+}  // namespace agents
 
 namespace appAccess {
 
@@ -967,6 +1235,9 @@ inline constexpr std::string_view kAppDocument = R"gql(query App($appId: BigInt!
     effectiveMinPlayerAge
     idleTimeoutSeconds
     effectiveIdleTimeoutSeconds
+    allowOrgAgents
+    allowExternalAgents
+    agentDefaultTierId
     hasSafetyModerator
     claimOwnerKeys
     splitMode
@@ -1009,6 +1280,9 @@ inline constexpr std::string_view kAppIsolatedDocument = R"gql(query App($appId:
     effectiveMinPlayerAge
     idleTimeoutSeconds
     effectiveIdleTimeoutSeconds
+    allowOrgAgents
+    allowExternalAgents
+    agentDefaultTierId
     hasSafetyModerator
     claimOwnerKeys
     splitMode
@@ -1511,6 +1785,25 @@ inline constexpr std::string_view kMyAppsIsolatedDocument = R"gql(query MyApps {
 })gql";
 inline constexpr std::string_view kMyAppsOperationName = "MyApps";
 
+/// apps/SetAppAgentPolicy.graphql
+inline constexpr std::string_view kSetAppAgentPolicyDocument = R"gql(mutation SetAppAgentPolicy($input: SetAppAgentPolicyInput!) {
+  setAppAgentPolicy(input: $input) {
+    appId
+    allowOrgAgents
+    allowExternalAgents
+    agentDefaultTierId
+  }
+})gql";
+inline constexpr std::string_view kSetAppAgentPolicyIsolatedDocument = R"gql(mutation SetAppAgentPolicy($input: SetAppAgentPolicyInput!) {
+  setAppAgentPolicy(input: $input) {
+    appId
+    allowOrgAgents
+    allowExternalAgents
+    agentDefaultTierId
+  }
+})gql";
+inline constexpr std::string_view kSetAppAgentPolicyOperationName = "SetAppAgentPolicy";
+
 /// apps/SetAppRequiredDocuments.graphql
 inline constexpr std::string_view kSetAppRequiredDocumentsDocument = R"gql(mutation SetAppRequiredDocuments($appId: BigInt!, $documents: [AppRequiredDocumentInput!]!) {
   setAppRequiredDocuments(appId: $appId, documents: $documents) {
@@ -1607,6 +1900,7 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "MarketplaceApps") return kMarketplaceAppsIsolatedDocument;
   if (operationName == "AppsConnection") return kAppsConnectionIsolatedDocument;
   if (operationName == "MyApps") return kMyAppsIsolatedDocument;
+  if (operationName == "SetAppAgentPolicy") return kSetAppAgentPolicyIsolatedDocument;
   if (operationName == "SetAppRequiredDocuments") return kSetAppRequiredDocumentsIsolatedDocument;
   if (operationName == "UpdateApp") return kUpdateAppIsolatedDocument;
   return {};
@@ -7395,6 +7689,7 @@ inline constexpr std::string_view kManagedPlayersDocument = R"gql(fragment Manag
   externalId
   gamertag
   disambiguation
+  isAgent
   disabled
   createdAt
 }
@@ -7413,8 +7708,8 @@ fragment OrgSigningKeyFields on OrgSigningKey {
   revokedAt
 }
 
-query ManagedPlayers($orgId: BigInt!, $search: String, $first: Int, $after: String) {
-  managedPlayers(orgId: $orgId, search: $search, first: $first, after: $after) {
+query ManagedPlayers($orgId: BigInt!, $search: String, $first: Int, $after: String, $isAgent: Boolean) {
+  managedPlayers(orgId: $orgId, search: $search, first: $first, after: $after, isAgent: $isAgent) {
     players {
       ...ManagedPlayerFields
     }
@@ -7513,8 +7808,14 @@ query AppManagedPlayerMods($appId: BigInt!) {
 mutation SetAppManagedPlayerMods($appId: BigInt!, $enabled: Boolean!) {
   setAppManagedPlayerMods(appId: $appId, enabled: $enabled)
 })gql";
-inline constexpr std::string_view kManagedPlayersIsolatedDocument = R"gql(query ManagedPlayers($orgId: BigInt!, $search: String, $first: Int, $after: String) {
-  managedPlayers(orgId: $orgId, search: $search, first: $first, after: $after) {
+inline constexpr std::string_view kManagedPlayersIsolatedDocument = R"gql(query ManagedPlayers($orgId: BigInt!, $search: String, $first: Int, $after: String, $isAgent: Boolean) {
+  managedPlayers(
+    orgId: $orgId
+    search: $search
+    first: $first
+    after: $after
+    isAgent: $isAgent
+  ) {
     players {
       ...ManagedPlayerFields
     }
@@ -7528,6 +7829,7 @@ fragment ManagedPlayerFields on ManagedPlayer {
   externalId
   gamertag
   disambiguation
+  isAgent
   disabled
   createdAt
 })gql";
@@ -7544,6 +7846,7 @@ fragment ManagedPlayerFields on ManagedPlayer {
   externalId
   gamertag
   disambiguation
+  isAgent
   disabled
   createdAt
 })gql";
@@ -7564,6 +7867,7 @@ fragment ManagedPlayerFields on ManagedPlayer {
   externalId
   gamertag
   disambiguation
+  isAgent
   disabled
   createdAt
 })gql";
@@ -7580,6 +7884,7 @@ fragment ManagedPlayerFields on ManagedPlayer {
   externalId
   gamertag
   disambiguation
+  isAgent
   disabled
   createdAt
 })gql";
@@ -8169,6 +8474,7 @@ inline constexpr std::string_view kModerationDocument = R"gql(fragment SafetyRep
   reportId
   reporterUserId
   reportedUserId
+  reportedIsAgent
   reportedActorUuid
   reason
   details
@@ -8219,6 +8525,7 @@ fragment SafetyReportFields on SafetyReport {
   reportId
   reporterUserId
   reportedUserId
+  reportedIsAgent
   reportedActorUuid
   reason
   details
@@ -8252,6 +8559,7 @@ fragment SafetyReportFields on SafetyReport {
   reportId
   reporterUserId
   reportedUserId
+  reportedIsAgent
   reportedActorUuid
   reason
   details
@@ -8289,6 +8597,7 @@ fragment SafetyReportFields on SafetyReport {
   reportId
   reporterUserId
   reportedUserId
+  reportedIsAgent
   reportedActorUuid
   reason
   details
@@ -11548,6 +11857,8 @@ inline constexpr std::string_view kMeDocument = R"gql(query Me {
     orgId
     externalId
     userType
+    isAgent
+    agentOwnerUserId
     isSuperAdmin
     ageBracket
     country
@@ -11567,6 +11878,8 @@ inline constexpr std::string_view kMeIsolatedDocument = R"gql(query Me {
     orgId
     externalId
     userType
+    isAgent
+    agentOwnerUserId
     isSuperAdmin
     ageBracket
     country
@@ -11580,6 +11893,7 @@ inline constexpr std::string_view kPlayerProfileDocument = R"gql(query PlayerPro
     userId
     gamertag
     disambiguation
+    isAgent
   }
 })gql";
 inline constexpr std::string_view kPlayerProfileIsolatedDocument = R"gql(query PlayerProfile($userId: BigInt!) {
@@ -11587,6 +11901,7 @@ inline constexpr std::string_view kPlayerProfileIsolatedDocument = R"gql(query P
     userId
     gamertag
     disambiguation
+    isAgent
   }
 })gql";
 inline constexpr std::string_view kPlayerProfileOperationName = "PlayerProfile";
@@ -11597,6 +11912,7 @@ inline constexpr std::string_view kPlayerProfilesDocument = R"gql(query PlayerPr
     userId
     gamertag
     disambiguation
+    isAgent
   }
 })gql";
 inline constexpr std::string_view kPlayerProfilesIsolatedDocument = R"gql(query PlayerProfiles($userIds: [BigInt!]!) {
@@ -11604,6 +11920,7 @@ inline constexpr std::string_view kPlayerProfilesIsolatedDocument = R"gql(query 
     userId
     gamertag
     disambiguation
+    isAgent
   }
 })gql";
 inline constexpr std::string_view kPlayerProfilesOperationName = "PlayerProfiles";
@@ -11659,6 +11976,8 @@ inline constexpr std::string_view kUserDocument = R"gql(query User($id: BigInt!)
     orgId
     externalId
     userType
+    isAgent
+    agentOwnerUserId
     isSuperAdmin
   }
 })gql";
@@ -11676,6 +11995,8 @@ inline constexpr std::string_view kUserIsolatedDocument = R"gql(query User($id: 
     orgId
     externalId
     userType
+    isAgent
+    agentOwnerUserId
     isSuperAdmin
   }
 })gql";

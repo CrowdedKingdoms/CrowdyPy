@@ -233,14 +233,16 @@ class ManagedPlayersAPI : public detail::AdminDomain {
   /// defaults to 50, at most 200; 0 sends none). `search` matches the start of an external id
   /// (exactly) or of a gamertag (any case). Pass `nextCursor` back as `after`.
   graphql::Json list(std::string_view orgId, std::string_view search = {}, int first = 0,
-                     std::string_view after = {}) const {
+                     std::string_view after = {},
+                     std::optional<bool> isAgent = std::nullopt) const {
     return execUnwrap(gen::managedPlayers::kManagedPlayersIsolatedDocument,
-                      listVars(orgId, search, first, after));
+                      listVars(orgId, search, first, after, isAgent));
   }
   void listAsync(std::string_view orgId, std::string_view search, int first,
-                 std::string_view after, graphql::GraphQLCallback cb) const {
+                 std::string_view after, graphql::GraphQLCallback cb,
+                 std::optional<bool> isAgent = std::nullopt) const {
     execUnwrapAsync(gen::managedPlayers::kManagedPlayersIsolatedDocument,
-                    listVars(orgId, search, first, after), {}, std::move(cb));
+                    listVars(orgId, search, first, after, isAgent), {}, std::move(cb));
   }
   /// One player by the id the organization knows it by, or null.
   graphql::Json get(std::string_view orgId, std::string_view externalId) const {
@@ -463,11 +465,13 @@ class ManagedPlayersAPI : public detail::AdminDomain {
 
  private:
   graphql::JVal listVars(std::string_view orgId, std::string_view search, int first,
-                         std::string_view after) const {
+                         std::string_view after,
+                         std::optional<bool> isAgent = std::nullopt) const {
     graphql::JVal vars = one("orgId", graphql::JVal(orgId));
     if (!search.empty()) vars["search"] = search;
     if (first > 0) vars["first"] = first;
     if (!after.empty()) vars["after"] = after;
+    if (isAgent.has_value()) vars["isAgent"] = *isAgent;
     return vars;
   }
   graphql::JVal playerVars(std::string_view orgId, std::string_view externalId) const {
@@ -676,6 +680,19 @@ class AppsAPI : public detail::AdminDomain {
   void archiveAsync(std::string_view appId, graphql::GraphQLCallback cb) const {
     execUnwrapAsync(gen::apps::kArchiveAppDocument, one("appId", graphql::JVal(appId)), {},
                     std::move(cb));
+  }
+
+  /// Configure whether organization AI agents (`allowOrgAgents`) and external
+  /// person-owned AI agents (`allowExternalAgents`) may enter this app, and optionally
+  /// assign `agentDefaultTierId`. Requires `manage_apps`.
+  graphql::Json setAgentPolicy(const graphql::JVal& input) const {
+    return execUnwrap(gen::apps::kSetAppAgentPolicyIsolatedDocument,
+                      one("input", input));
+  }
+  void setAgentPolicyAsync(const graphql::JVal& input,
+                           graphql::GraphQLCallback cb) const {
+    execUnwrapAsync(gen::apps::kSetAppAgentPolicyIsolatedDocument,
+                    one("input", input), {}, std::move(cb));
   }
 
   /// What the app's safety log (replay logging) records now, for the notice and the recording
