@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: aa25d7d2e78c6fea6e323ba38cebcf3a0621bcb960ad3996b7fcf4a453fc0de0
-// operations sha256: a3bc2c01cb52f24ea4dfe4eabc7b15581e06d3facce2c25d8c47a8f3bc7f6b51
+// schema.gql sha256: c9c43f15930966c954e1cbdb3d339af6b801096a3e45e42a2f8ab19f8c77a208
+// operations sha256: a775c95d8468aefe333a7233cf404c31b6639d93de996128cc1f5de979f37c5a
 
 #pragma once
 
@@ -313,6 +313,17 @@ inline constexpr std::string_view kAgentsDocument = R"gql(fragment AgentAccountF
   disambiguation
   isAgent
   disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
   createdAt
 }
 
@@ -328,6 +339,38 @@ fragment AgentCredentialFields on AgentCredential {
   lastUsedAt
   revokedAt
   createdAt
+}
+
+fragment AgentCommandFields on AgentCommandRecord {
+  commandId
+  agentUserId
+  appId
+  issuedByUserId
+  issuedByGamertag
+  source
+  kind
+  priority
+  payloadJson
+  status
+  resultSummary
+  createdAt
+  updatedAt
+}
+
+fragment AgentLiveStatusFields on AgentLiveStatus {
+  agentUserId
+  appId
+  online
+  mode
+  activeTask
+  activeSkill
+  progress
+  positionJson
+  vitalsJson
+  topInventoryJson
+  waypointsJson
+  runnerVersion
+  updatedAt
 }
 
 query MyAgents {
@@ -400,6 +443,242 @@ mutation SignInAgent($input: SignInAgentInput!) {
       reason
     }
   }
+}
+
+query MyAgentReadiness($appIds: [BigInt!]) {
+  myAgentReadiness(appIds: $appIds) {
+    isAdult
+    emailConfirmed
+    playerTermsAccepted
+    walletBalanceMicrousd
+    walletHoldsMicrousd
+    todayTotalAgentSpendMicrousd
+    appConsents {
+      appId
+      consented
+      consentedAt
+    }
+  }
+}
+
+mutation SetMyModelProviderConsent($input: SetMyModelProviderConsentInput!) {
+  setMyModelProviderConsent(input: $input) {
+    appId
+    consented
+    consentedAt
+  }
+}
+
+query ExternalAgentApps($query: String, $limit: Int) {
+  externalAgentApps(query: $query, limit: $limit) {
+    appId
+    name
+    slug
+    orgName
+    visibility
+    hasAccess
+    providerConsented
+    allowedModelIds
+  }
+}
+
+query AvailableAgentModels($appId: BigInt) {
+  availableAgentModels(appId: $appId) {
+    modelId
+    supportsImages
+    inputMicrousdPerMillion
+    outputMicrousdPerMillion
+  }
+}
+
+query AgentControllers($agentUserId: BigInt!) {
+  agentControllers(agentUserId: $agentUserId) {
+    agentUserId
+    controllerUserId
+    gamertag
+    disambiguation
+    appId
+    scopes
+    createdAt
+    updatedAt
+  }
+}
+
+query MyControlledAgents {
+  myControlledAgents {
+    agentUserId
+    ownerUserId
+    ownerGamertag
+    gamertag
+    disambiguation
+    description
+    paused
+    disabled
+    appId
+    scopes
+    online
+  }
+}
+
+mutation SetAgentAccessMode($input: SetAgentAccessModeInput!) {
+  setAgentAccessMode(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+mutation GrantAgentController($input: GrantAgentControllerInput!) {
+  grantAgentController(input: $input) {
+    agentUserId
+    controllerUserId
+    gamertag
+    disambiguation
+    appId
+    scopes
+    createdAt
+    updatedAt
+  }
+}
+
+mutation RevokeAgentController($input: RevokeAgentControllerInput!) {
+  revokeAgentController(input: $input)
+}
+
+query MyControllerPolicy($appId: BigInt) {
+  myControllerPolicy(appId: $appId) {
+    agentUserId
+    ownerUserId
+    ownerGamertag
+    appId
+    paused
+    defaultModel
+    accessMode
+    accessGroupId
+    friendsScopes
+    groupScopes
+    publicScopes
+    blockedUserIds
+    controllers {
+      userId
+      gamertag
+      disambiguation
+      scopes
+    }
+  }
+}
+
+mutation SendAgentCommand($input: SendAgentCommandInput!) {
+  sendAgentCommand(input: $input) {
+    ...AgentCommandFields
+  }
+}
+
+query AgentCommands(
+  $agentUserId: BigInt!
+  $limit: Int
+  $status: AgentCommandStatus
+  $appId: BigInt
+) {
+  agentCommands(
+    agentUserId: $agentUserId
+    limit: $limit
+    status: $status
+    appId: $appId
+  ) {
+    ...AgentCommandFields
+  }
+}
+
+mutation PollAgentCommands($limit: Int) {
+  pollAgentCommands(limit: $limit) {
+    ...AgentCommandFields
+  }
+}
+
+mutation AckAgentCommand($input: AckAgentCommandInput!) {
+  ackAgentCommand(input: $input) {
+    ...AgentCommandFields
+  }
+}
+
+mutation ReportAgentHeartbeat($input: ReportAgentHeartbeatInput!) {
+  reportAgentHeartbeat(input: $input) {
+    ...AgentLiveStatusFields
+  }
+}
+
+query AgentLiveStatus($agentUserId: BigInt!, $appId: BigInt) {
+  agentLiveStatus(agentUserId: $agentUserId, appId: $appId) {
+    ...AgentLiveStatusFields
+  }
+}
+
+query MyAgentUsage(
+  $agentUserId: BigInt!
+  $appId: BigInt
+  $windowDays: Int
+  $recentLimit: Int
+) {
+  myAgentUsage(
+    agentUserId: $agentUserId
+    appId: $appId
+    windowDays: $windowDays
+    recentLimit: $recentLimit
+  ) {
+    agentUserId
+    appId
+    windowDays
+    totalRequests
+    totalChargeMicrousd
+    totalPromptTokens
+    totalCompletionTokens
+    totalReasoningTokens
+    dailySpendMicrousd
+    monthlySpendMicrousd
+    dailySpendCapMicrousd
+    monthlySpendCapMicrousd
+    platformComputeMicrousd
+    byModel {
+      modelId
+      requests
+      chargeMicrousd
+      promptTokens
+      completionTokens
+      reasoningTokens
+    }
+    recentRequests {
+      usageId
+      appId
+      requestedModel
+      resolvedModel
+      status
+      promptTokens
+      completionTokens
+      reasoningTokens
+      chargeMicrousd
+      occurredAt
+    }
+  }
+}
+
+mutation SetAgentSpendCap($input: SetAgentSpendCapInput!) {
+  setAgentSpendCap(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+query AgentAuditEvents($agentUserId: BigInt!, $limit: Int) {
+  agentAuditEvents(agentUserId: $agentUserId, limit: $limit) {
+    eventId
+    agentUserId
+    eventType
+    actorUserId
+    appId
+    credentialId
+    credentialLabel
+    territoryCode
+    detailJson
+    createdAt
+  }
 })gql";
 inline constexpr std::string_view kMyAgentsIsolatedDocument = R"gql(query MyAgents {
   myAgents {
@@ -416,6 +695,17 @@ fragment AgentAccountFields on AgentAccount {
   disambiguation
   isAgent
   disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
   createdAt
 })gql";
 inline constexpr std::string_view kMyAgentsOperationName = "MyAgents";
@@ -434,6 +724,17 @@ fragment AgentAccountFields on AgentAccount {
   disambiguation
   isAgent
   disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
   createdAt
 })gql";
 inline constexpr std::string_view kMyAgentOperationName = "MyAgent";
@@ -452,6 +753,17 @@ fragment AgentAccountFields on AgentAccount {
   disambiguation
   isAgent
   disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
   createdAt
 })gql";
 inline constexpr std::string_view kCreateMyAgentOperationName = "CreateMyAgent";
@@ -470,6 +782,17 @@ fragment AgentAccountFields on AgentAccount {
   disambiguation
   isAgent
   disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
   createdAt
 })gql";
 inline constexpr std::string_view kUpdateMyAgentOperationName = "UpdateMyAgent";
@@ -552,6 +875,374 @@ inline constexpr std::string_view kSignInAgentIsolatedDocument = R"gql(mutation 
   }
 })gql";
 inline constexpr std::string_view kSignInAgentOperationName = "SignInAgent";
+inline constexpr std::string_view kMyAgentReadinessIsolatedDocument = R"gql(query MyAgentReadiness($appIds: [BigInt!]) {
+  myAgentReadiness(appIds: $appIds) {
+    isAdult
+    emailConfirmed
+    playerTermsAccepted
+    walletBalanceMicrousd
+    walletHoldsMicrousd
+    todayTotalAgentSpendMicrousd
+    appConsents {
+      appId
+      consented
+      consentedAt
+    }
+  }
+})gql";
+inline constexpr std::string_view kMyAgentReadinessOperationName = "MyAgentReadiness";
+inline constexpr std::string_view kSetMyModelProviderConsentIsolatedDocument = R"gql(mutation SetMyModelProviderConsent($input: SetMyModelProviderConsentInput!) {
+  setMyModelProviderConsent(input: $input) {
+    appId
+    consented
+    consentedAt
+  }
+})gql";
+inline constexpr std::string_view kSetMyModelProviderConsentOperationName = "SetMyModelProviderConsent";
+inline constexpr std::string_view kExternalAgentAppsIsolatedDocument = R"gql(query ExternalAgentApps($query: String, $limit: Int) {
+  externalAgentApps(query: $query, limit: $limit) {
+    appId
+    name
+    slug
+    orgName
+    visibility
+    hasAccess
+    providerConsented
+    allowedModelIds
+  }
+})gql";
+inline constexpr std::string_view kExternalAgentAppsOperationName = "ExternalAgentApps";
+inline constexpr std::string_view kAvailableAgentModelsIsolatedDocument = R"gql(query AvailableAgentModels($appId: BigInt) {
+  availableAgentModels(appId: $appId) {
+    modelId
+    supportsImages
+    inputMicrousdPerMillion
+    outputMicrousdPerMillion
+  }
+})gql";
+inline constexpr std::string_view kAvailableAgentModelsOperationName = "AvailableAgentModels";
+inline constexpr std::string_view kAgentControllersIsolatedDocument = R"gql(query AgentControllers($agentUserId: BigInt!) {
+  agentControllers(agentUserId: $agentUserId) {
+    agentUserId
+    controllerUserId
+    gamertag
+    disambiguation
+    appId
+    scopes
+    createdAt
+    updatedAt
+  }
+})gql";
+inline constexpr std::string_view kAgentControllersOperationName = "AgentControllers";
+inline constexpr std::string_view kMyControlledAgentsIsolatedDocument = R"gql(query MyControlledAgents {
+  myControlledAgents {
+    agentUserId
+    ownerUserId
+    ownerGamertag
+    gamertag
+    disambiguation
+    description
+    paused
+    disabled
+    appId
+    scopes
+    online
+  }
+})gql";
+inline constexpr std::string_view kMyControlledAgentsOperationName = "MyControlledAgents";
+inline constexpr std::string_view kSetAgentAccessModeIsolatedDocument = R"gql(mutation SetAgentAccessMode($input: SetAgentAccessModeInput!) {
+  setAgentAccessMode(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
+  createdAt
+})gql";
+inline constexpr std::string_view kSetAgentAccessModeOperationName = "SetAgentAccessMode";
+inline constexpr std::string_view kGrantAgentControllerIsolatedDocument = R"gql(mutation GrantAgentController($input: GrantAgentControllerInput!) {
+  grantAgentController(input: $input) {
+    agentUserId
+    controllerUserId
+    gamertag
+    disambiguation
+    appId
+    scopes
+    createdAt
+    updatedAt
+  }
+})gql";
+inline constexpr std::string_view kGrantAgentControllerOperationName = "GrantAgentController";
+inline constexpr std::string_view kRevokeAgentControllerIsolatedDocument = R"gql(mutation RevokeAgentController($input: RevokeAgentControllerInput!) {
+  revokeAgentController(input: $input)
+})gql";
+inline constexpr std::string_view kRevokeAgentControllerOperationName = "RevokeAgentController";
+inline constexpr std::string_view kMyControllerPolicyIsolatedDocument = R"gql(query MyControllerPolicy($appId: BigInt) {
+  myControllerPolicy(appId: $appId) {
+    agentUserId
+    ownerUserId
+    ownerGamertag
+    appId
+    paused
+    defaultModel
+    accessMode
+    accessGroupId
+    friendsScopes
+    groupScopes
+    publicScopes
+    blockedUserIds
+    controllers {
+      userId
+      gamertag
+      disambiguation
+      scopes
+    }
+  }
+})gql";
+inline constexpr std::string_view kMyControllerPolicyOperationName = "MyControllerPolicy";
+inline constexpr std::string_view kSendAgentCommandIsolatedDocument = R"gql(mutation SendAgentCommand($input: SendAgentCommandInput!) {
+  sendAgentCommand(input: $input) {
+    ...AgentCommandFields
+  }
+}
+
+fragment AgentCommandFields on AgentCommandRecord {
+  commandId
+  agentUserId
+  appId
+  issuedByUserId
+  issuedByGamertag
+  source
+  kind
+  priority
+  payloadJson
+  status
+  resultSummary
+  createdAt
+  updatedAt
+})gql";
+inline constexpr std::string_view kSendAgentCommandOperationName = "SendAgentCommand";
+inline constexpr std::string_view kAgentCommandsIsolatedDocument = R"gql(query AgentCommands($agentUserId: BigInt!, $limit: Int, $status: AgentCommandStatus, $appId: BigInt) {
+  agentCommands(
+    agentUserId: $agentUserId
+    limit: $limit
+    status: $status
+    appId: $appId
+  ) {
+    ...AgentCommandFields
+  }
+}
+
+fragment AgentCommandFields on AgentCommandRecord {
+  commandId
+  agentUserId
+  appId
+  issuedByUserId
+  issuedByGamertag
+  source
+  kind
+  priority
+  payloadJson
+  status
+  resultSummary
+  createdAt
+  updatedAt
+})gql";
+inline constexpr std::string_view kAgentCommandsOperationName = "AgentCommands";
+inline constexpr std::string_view kPollAgentCommandsIsolatedDocument = R"gql(mutation PollAgentCommands($limit: Int) {
+  pollAgentCommands(limit: $limit) {
+    ...AgentCommandFields
+  }
+}
+
+fragment AgentCommandFields on AgentCommandRecord {
+  commandId
+  agentUserId
+  appId
+  issuedByUserId
+  issuedByGamertag
+  source
+  kind
+  priority
+  payloadJson
+  status
+  resultSummary
+  createdAt
+  updatedAt
+})gql";
+inline constexpr std::string_view kPollAgentCommandsOperationName = "PollAgentCommands";
+inline constexpr std::string_view kAckAgentCommandIsolatedDocument = R"gql(mutation AckAgentCommand($input: AckAgentCommandInput!) {
+  ackAgentCommand(input: $input) {
+    ...AgentCommandFields
+  }
+}
+
+fragment AgentCommandFields on AgentCommandRecord {
+  commandId
+  agentUserId
+  appId
+  issuedByUserId
+  issuedByGamertag
+  source
+  kind
+  priority
+  payloadJson
+  status
+  resultSummary
+  createdAt
+  updatedAt
+})gql";
+inline constexpr std::string_view kAckAgentCommandOperationName = "AckAgentCommand";
+inline constexpr std::string_view kReportAgentHeartbeatIsolatedDocument = R"gql(mutation ReportAgentHeartbeat($input: ReportAgentHeartbeatInput!) {
+  reportAgentHeartbeat(input: $input) {
+    ...AgentLiveStatusFields
+  }
+}
+
+fragment AgentLiveStatusFields on AgentLiveStatus {
+  agentUserId
+  appId
+  online
+  mode
+  activeTask
+  activeSkill
+  progress
+  positionJson
+  vitalsJson
+  topInventoryJson
+  waypointsJson
+  runnerVersion
+  updatedAt
+})gql";
+inline constexpr std::string_view kReportAgentHeartbeatOperationName = "ReportAgentHeartbeat";
+inline constexpr std::string_view kAgentLiveStatusIsolatedDocument = R"gql(query AgentLiveStatus($agentUserId: BigInt!, $appId: BigInt) {
+  agentLiveStatus(agentUserId: $agentUserId, appId: $appId) {
+    ...AgentLiveStatusFields
+  }
+}
+
+fragment AgentLiveStatusFields on AgentLiveStatus {
+  agentUserId
+  appId
+  online
+  mode
+  activeTask
+  activeSkill
+  progress
+  positionJson
+  vitalsJson
+  topInventoryJson
+  waypointsJson
+  runnerVersion
+  updatedAt
+})gql";
+inline constexpr std::string_view kAgentLiveStatusOperationName = "AgentLiveStatus";
+inline constexpr std::string_view kMyAgentUsageIsolatedDocument = R"gql(query MyAgentUsage($agentUserId: BigInt!, $appId: BigInt, $windowDays: Int, $recentLimit: Int) {
+  myAgentUsage(
+    agentUserId: $agentUserId
+    appId: $appId
+    windowDays: $windowDays
+    recentLimit: $recentLimit
+  ) {
+    agentUserId
+    appId
+    windowDays
+    totalRequests
+    totalChargeMicrousd
+    totalPromptTokens
+    totalCompletionTokens
+    totalReasoningTokens
+    dailySpendMicrousd
+    monthlySpendMicrousd
+    dailySpendCapMicrousd
+    monthlySpendCapMicrousd
+    platformComputeMicrousd
+    byModel {
+      modelId
+      requests
+      chargeMicrousd
+      promptTokens
+      completionTokens
+      reasoningTokens
+    }
+    recentRequests {
+      usageId
+      appId
+      requestedModel
+      resolvedModel
+      status
+      promptTokens
+      completionTokens
+      reasoningTokens
+      chargeMicrousd
+      occurredAt
+    }
+  }
+})gql";
+inline constexpr std::string_view kMyAgentUsageOperationName = "MyAgentUsage";
+inline constexpr std::string_view kSetAgentSpendCapIsolatedDocument = R"gql(mutation SetAgentSpendCap($input: SetAgentSpendCapInput!) {
+  setAgentSpendCap(input: $input) {
+    ...AgentAccountFields
+  }
+}
+
+fragment AgentAccountFields on AgentAccount {
+  userId
+  ownerUserId
+  orgId
+  externalId
+  gamertag
+  disambiguation
+  isAgent
+  disabled
+  description
+  defaultModel
+  paused
+  accessMode
+  accessAppId
+  accessGroupId
+  friendsScopes
+  groupScopes
+  publicScopes
+  dailySpendCapMicrousd
+  monthlySpendCapMicrousd
+  createdAt
+})gql";
+inline constexpr std::string_view kSetAgentSpendCapOperationName = "SetAgentSpendCap";
+inline constexpr std::string_view kAgentAuditEventsIsolatedDocument = R"gql(query AgentAuditEvents($agentUserId: BigInt!, $limit: Int) {
+  agentAuditEvents(agentUserId: $agentUserId, limit: $limit) {
+    eventId
+    agentUserId
+    eventType
+    actorUserId
+    appId
+    credentialId
+    credentialLabel
+    territoryCode
+    detailJson
+    createdAt
+  }
+})gql";
+inline constexpr std::string_view kAgentAuditEventsOperationName = "AgentAuditEvents";
 
 inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "MyAgents") return kMyAgentsIsolatedDocument;
@@ -564,6 +1255,25 @@ inline constexpr std::string_view documentFor(std::string_view operationName) {
   if (operationName == "CreateAgentCredential") return kCreateAgentCredentialIsolatedDocument;
   if (operationName == "RevokeAgentCredential") return kRevokeAgentCredentialIsolatedDocument;
   if (operationName == "SignInAgent") return kSignInAgentIsolatedDocument;
+  if (operationName == "MyAgentReadiness") return kMyAgentReadinessIsolatedDocument;
+  if (operationName == "SetMyModelProviderConsent") return kSetMyModelProviderConsentIsolatedDocument;
+  if (operationName == "ExternalAgentApps") return kExternalAgentAppsIsolatedDocument;
+  if (operationName == "AvailableAgentModels") return kAvailableAgentModelsIsolatedDocument;
+  if (operationName == "AgentControllers") return kAgentControllersIsolatedDocument;
+  if (operationName == "MyControlledAgents") return kMyControlledAgentsIsolatedDocument;
+  if (operationName == "SetAgentAccessMode") return kSetAgentAccessModeIsolatedDocument;
+  if (operationName == "GrantAgentController") return kGrantAgentControllerIsolatedDocument;
+  if (operationName == "RevokeAgentController") return kRevokeAgentControllerIsolatedDocument;
+  if (operationName == "MyControllerPolicy") return kMyControllerPolicyIsolatedDocument;
+  if (operationName == "SendAgentCommand") return kSendAgentCommandIsolatedDocument;
+  if (operationName == "AgentCommands") return kAgentCommandsIsolatedDocument;
+  if (operationName == "PollAgentCommands") return kPollAgentCommandsIsolatedDocument;
+  if (operationName == "AckAgentCommand") return kAckAgentCommandIsolatedDocument;
+  if (operationName == "ReportAgentHeartbeat") return kReportAgentHeartbeatIsolatedDocument;
+  if (operationName == "AgentLiveStatus") return kAgentLiveStatusIsolatedDocument;
+  if (operationName == "MyAgentUsage") return kMyAgentUsageIsolatedDocument;
+  if (operationName == "SetAgentSpendCap") return kSetAgentSpendCapIsolatedDocument;
+  if (operationName == "AgentAuditEvents") return kAgentAuditEventsIsolatedDocument;
   return {};
 }
 

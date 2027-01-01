@@ -3,6 +3,16 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.47.0
+
+Nothing in your code has to change: 0.47.0 extends `client.agents` with owner readiness, session-only
+model provider consent, searchable external-agent app discovery, model discovery, per-agent controller
+ACLs (`my_controller_policy`, `set_access_mode`, `grant_controller`, `revoke_controller`, `controllers`,
+`controlled_agents`), remote commands and live telemetry (`send_command`, `commands`, `poll_commands`,
+`ack_command`, `report_heartbeat`, `live_status`), and per-agent spend caps, usage, and audit events
+(`usage`, `set_spend_cap`, `audit_events`); requires Application API v2.109.0. Vendors CrowdyCPP 0.101.0
+and pins CrowdyJS 18.47.0.
+
 ## 0.46.0
 
 Nothing in your code has to change: 0.46.0 adds AI agent authentication, authorization, and visibility

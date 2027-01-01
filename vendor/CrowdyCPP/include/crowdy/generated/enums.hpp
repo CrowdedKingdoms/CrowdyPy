@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: aa25d7d2e78c6fea6e323ba38cebcf3a0621bcb960ad3996b7fcf4a453fc0de0
-// operations sha256: a3bc2c01cb52f24ea4dfe4eabc7b15581e06d3facce2c25d8c47a8f3bc7f6b51
+// schema.gql sha256: c9c43f15930966c954e1cbdb3d339af6b801096a3e45e42a2f8ab19f8c77a208
+// operations sha256: a775c95d8468aefe333a7233cf404c31b6639d93de996128cc1f5de979f37c5a
 
 #pragma once
 
@@ -13,6 +13,149 @@
 /// GraphQL enums from the published schema. Values keep their wire spelling;
 /// toString/fromString convert between the enum and the GraphQL string.
 namespace crowdy::gen {
+
+enum class AgentAccessMode {
+  OWNER_ONLY,
+  ALLOWLIST,
+  FRIENDS,
+  GROUP,
+  PUBLIC_OPT_IN,
+};
+
+inline constexpr std::string_view toString(AgentAccessMode v) {
+  switch (v) {
+    case AgentAccessMode::OWNER_ONLY: return "OWNER_ONLY";
+    case AgentAccessMode::ALLOWLIST: return "ALLOWLIST";
+    case AgentAccessMode::FRIENDS: return "FRIENDS";
+    case AgentAccessMode::GROUP: return "GROUP";
+    case AgentAccessMode::PUBLIC_OPT_IN: return "PUBLIC_OPT_IN";
+  }
+  return "";
+}
+
+inline std::optional<AgentAccessMode> agentAccessModeFromString(std::string_view s) {
+  if (s == "OWNER_ONLY") return AgentAccessMode::OWNER_ONLY;
+  if (s == "ALLOWLIST") return AgentAccessMode::ALLOWLIST;
+  if (s == "FRIENDS") return AgentAccessMode::FRIENDS;
+  if (s == "GROUP") return AgentAccessMode::GROUP;
+  if (s == "PUBLIC_OPT_IN") return AgentAccessMode::PUBLIC_OPT_IN;
+  return std::nullopt;
+}
+
+enum class AgentCommandKind {
+  STOP,
+  PAUSE,
+  RESUME,
+  STAY,
+  COME,
+  FOLLOW,
+  NAVIGATE_WAYPOINT,
+  INSTRUCT,
+  END_SESSIONS,
+};
+
+inline constexpr std::string_view toString(AgentCommandKind v) {
+  switch (v) {
+    case AgentCommandKind::STOP: return "STOP";
+    case AgentCommandKind::PAUSE: return "PAUSE";
+    case AgentCommandKind::RESUME: return "RESUME";
+    case AgentCommandKind::STAY: return "STAY";
+    case AgentCommandKind::COME: return "COME";
+    case AgentCommandKind::FOLLOW: return "FOLLOW";
+    case AgentCommandKind::NAVIGATE_WAYPOINT: return "NAVIGATE_WAYPOINT";
+    case AgentCommandKind::INSTRUCT: return "INSTRUCT";
+    case AgentCommandKind::END_SESSIONS: return "END_SESSIONS";
+  }
+  return "";
+}
+
+inline std::optional<AgentCommandKind> agentCommandKindFromString(std::string_view s) {
+  if (s == "STOP") return AgentCommandKind::STOP;
+  if (s == "PAUSE") return AgentCommandKind::PAUSE;
+  if (s == "RESUME") return AgentCommandKind::RESUME;
+  if (s == "STAY") return AgentCommandKind::STAY;
+  if (s == "COME") return AgentCommandKind::COME;
+  if (s == "FOLLOW") return AgentCommandKind::FOLLOW;
+  if (s == "NAVIGATE_WAYPOINT") return AgentCommandKind::NAVIGATE_WAYPOINT;
+  if (s == "INSTRUCT") return AgentCommandKind::INSTRUCT;
+  if (s == "END_SESSIONS") return AgentCommandKind::END_SESSIONS;
+  return std::nullopt;
+}
+
+enum class AgentCommandPriority {
+  PREEMPT,
+  QUEUE,
+};
+
+inline constexpr std::string_view toString(AgentCommandPriority v) {
+  switch (v) {
+    case AgentCommandPriority::PREEMPT: return "PREEMPT";
+    case AgentCommandPriority::QUEUE: return "QUEUE";
+  }
+  return "";
+}
+
+inline std::optional<AgentCommandPriority> agentCommandPriorityFromString(std::string_view s) {
+  if (s == "PREEMPT") return AgentCommandPriority::PREEMPT;
+  if (s == "QUEUE") return AgentCommandPriority::QUEUE;
+  return std::nullopt;
+}
+
+enum class AgentCommandStatus {
+  QUEUED,
+  ACKED,
+  RUNNING,
+  COMPLETED,
+  FAILED,
+  CANCELLED,
+};
+
+inline constexpr std::string_view toString(AgentCommandStatus v) {
+  switch (v) {
+    case AgentCommandStatus::QUEUED: return "QUEUED";
+    case AgentCommandStatus::ACKED: return "ACKED";
+    case AgentCommandStatus::RUNNING: return "RUNNING";
+    case AgentCommandStatus::COMPLETED: return "COMPLETED";
+    case AgentCommandStatus::FAILED: return "FAILED";
+    case AgentCommandStatus::CANCELLED: return "CANCELLED";
+  }
+  return "";
+}
+
+inline std::optional<AgentCommandStatus> agentCommandStatusFromString(std::string_view s) {
+  if (s == "QUEUED") return AgentCommandStatus::QUEUED;
+  if (s == "ACKED") return AgentCommandStatus::ACKED;
+  if (s == "RUNNING") return AgentCommandStatus::RUNNING;
+  if (s == "COMPLETED") return AgentCommandStatus::COMPLETED;
+  if (s == "FAILED") return AgentCommandStatus::FAILED;
+  if (s == "CANCELLED") return AgentCommandStatus::CANCELLED;
+  return std::nullopt;
+}
+
+enum class AgentHeartbeatMode {
+  STANDBY,
+  ACTIVE,
+  FOLLOWING,
+  PAUSED,
+};
+
+inline constexpr std::string_view toString(AgentHeartbeatMode v) {
+  switch (v) {
+    case AgentHeartbeatMode::STANDBY: return "STANDBY";
+    case AgentHeartbeatMode::ACTIVE: return "ACTIVE";
+    case AgentHeartbeatMode::FOLLOWING: return "FOLLOWING";
+    case AgentHeartbeatMode::PAUSED: return "PAUSED";
+  }
+  return "";
+}
+
+inline std::optional<AgentHeartbeatMode> agentHeartbeatModeFromString(std::string_view s) {
+  if (s == "STANDBY") return AgentHeartbeatMode::STANDBY;
+  if (s == "ACTIVE") return AgentHeartbeatMode::ACTIVE;
+  if (s == "FOLLOWING") return AgentHeartbeatMode::FOLLOWING;
+  if (s == "PAUSED") return AgentHeartbeatMode::PAUSED;
+  return std::nullopt;
+}
 
 enum class AllowancePeriod {
   HOUR,
