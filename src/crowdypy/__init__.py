@@ -385,6 +385,12 @@ if TYPE_CHECKING:
     from crowdypy.domains.admin import (
         AdminAPI as AdminAPI,
     )
+    from crowdypy.domains.agents import (
+        AGENT_CREDENTIAL_PREFIX as AGENT_CREDENTIAL_PREFIX,
+    )
+    from crowdypy.domains.agents import (
+        AgentsAPI as AgentsAPI,
+    )
     from crowdypy.domains.app_access import (
         AppAccessAPI as AppAccessAPI,
     )
@@ -508,10 +514,6 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.managed_players import (
         ManagedPlayersAPI as ManagedPlayersAPI,
-    )
-    from crowdypy.domains.agents import (
-        AGENT_CREDENTIAL_PREFIX as AGENT_CREDENTIAL_PREFIX,
-        AgentsAPI as AgentsAPI,
     )
     from crowdypy.domains.marketplace import (
         MarketplaceAPI as MarketplaceAPI,

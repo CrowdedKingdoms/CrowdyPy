@@ -619,10 +619,19 @@ CASES: list[Case] = [
     Case(
         AppsAPI,
         "set_agent_policy",
-        (inputs.SetAppAgentPolicyInput(app_id="42", allow_org_agents=True, allow_external_agents=True),),
+        (
+            inputs.SetAppAgentPolicyInput(
+                app_id="42", allow_org_agents=True, allow_external_agents=True
+            ),
+        ),
         "SetAppAgentPolicy",
         {"input": {"appId": "42", "allowOrgAgents": True, "allowExternalAgents": True}},
-        {"appId": "42", "allowOrgAgents": True, "allowExternalAgents": True, "agentDefaultTierId": None},
+        {
+            "appId": "42",
+            "allowOrgAgents": True,
+            "allowExternalAgents": True,
+            "agentDefaultTierId": None,
+        },
     ),
     # -- billing ---------------------------------------------------------------------
     Case(BillingAPI, "wallet_balance", (12,), "WalletBalance", {"orgId": "12"}, WALLET),

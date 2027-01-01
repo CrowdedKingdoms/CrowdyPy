@@ -70,25 +70,19 @@ class AgentsAPI(Domain):
         )
         return result
 
-    def create(
-        self, input: inputs.CreateMyAgentInput | Mapping[str, Any]
-    ) -> dict[str, Any]:
+    def create(self, input: inputs.CreateMyAgentInput | Mapping[str, Any]) -> dict[str, Any]:
         """Register a new person-owned AI agent under the signed-in verified 18+ account."""
         result: dict[str, Any] = self._request(ops.CREATE_MY_AGENT, {"input": input})
         return result
 
-    def update(
-        self, input: inputs.UpdateMyAgentInput | Mapping[str, Any]
-    ) -> dict[str, Any]:
+    def update(self, input: inputs.UpdateMyAgentInput | Mapping[str, Any]) -> dict[str, Any]:
         """Rename, disable or enable a person-owned AI agent."""
         result: dict[str, Any] = self._request(ops.UPDATE_MY_AGENT, {"input": input})
         return result
 
     def end_sessions(self, user_id: str | int) -> bool:
         """Immediately end every live session of one person-owned AI agent."""
-        return bool(
-            self._request(ops.END_MY_AGENT_SESSIONS, {"userId": bigint(user_id)})
-        )
+        return bool(self._request(ops.END_MY_AGENT_SESSIONS, {"userId": bigint(user_id)}))
 
     def delete(self, user_id: str | int) -> bool:
         """Soft-delete a person-owned AI agent, revoke all credentials, and schedule erasure."""
@@ -105,9 +99,7 @@ class AgentsAPI(Domain):
         self, input: inputs.CreateAgentCredentialInput | Mapping[str, Any]
     ) -> dict[str, Any]:
         """Mint a new revocable ``cka_`` credential for an AI agent; ``secret`` is shown once."""
-        result: dict[str, Any] = self._request(
-            ops.CREATE_AGENT_CREDENTIAL, {"input": input}
-        )
+        result: dict[str, Any] = self._request(ops.CREATE_AGENT_CREDENTIAL, {"input": input})
         return result
 
     def revoke_credential(

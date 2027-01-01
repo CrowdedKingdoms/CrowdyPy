@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+
 import httpx
 import pytest
 
@@ -55,9 +56,7 @@ async def test_agents_sign_in_sends_cka_bearer_and_adopts_app_token() -> None:
         assert client.get_token() == "0" * 64
         assert len(seen) == 1
         assert seen[0][0]["authorization"] == f"Bearer {key}"
-        assert seen[0][1]["variables"] == {
-            "input": {"appId": "42", "sessionTtlSeconds": 3600}
-        }
+        assert seen[0][1]["variables"] == {"input": {"appId": "42", "sessionTtlSeconds": 3600}}
     finally:
         await http_client.aclose()
 
