@@ -25,6 +25,7 @@ from crowdypy.auth_state import AuthState
 from crowdypy.datacenter_redirect import DatacenterMove
 from crowdypy._sync.domains.actors import ActorsAPI
 from crowdypy._sync.domains.admin import AdminAPI
+from crowdypy._sync.domains.agents import AgentsAPI
 from crowdypy._sync.domains.app_access import AppAccessAPI
 from crowdypy._sync.domains.apps import AppsAPI
 from crowdypy._sync.domains.auth import AuthAPI
@@ -230,6 +231,7 @@ class CrowdyClient:
         self.platform = PlatformAPI(self.graphql)
         self.organizations = OrganizationsAPI(self.graphql)
         self.managed_players = ManagedPlayersAPI(self.graphql)
+        self.agents = AgentsAPI(self.graphql, self.portal)
         #: Fleet sessions for the organization's own game servers: open, refresh, close and
         #: list, with the organization's org token as this client's bearer. For a server the
         #: organization runs: an org token and a fleet token never go to a player's device.

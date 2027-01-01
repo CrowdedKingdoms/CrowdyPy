@@ -2,8 +2,8 @@
 // Regenerate with: node scripts/codegen.mjs
 // Inputs: operations/**/*.graphql and schema.gql (synced from the published
 // SDL at https://docs.crowdedkingdoms.com/schema/application-api.graphql).
-// schema.gql sha256: 53c9bf577370fc3d313926c8b4cd10eefac61cb60d5a1f7e3370a26d855f520a
-// operations sha256: 1d2eb22d0198f4539b5a019d6c38a160d06400eb601ec88397963e615efd4128
+// schema.gql sha256: aa25d7d2e78c6fea6e323ba38cebcf3a0621bcb960ad3996b7fcf4a453fc0de0
+// operations sha256: a3bc2c01cb52f24ea4dfe4eabc7b15581e06d3facce2c25d8c47a8f3bc7f6b51
 
 #pragma once
 
@@ -1598,6 +1598,25 @@ inline std::optional<ServerState> serverStateFromString(std::string_view s) {
   if (s == "Offline") return ServerState::Offline;
   if (s == "NearCapacity") return ServerState::NearCapacity;
   if (s == "Full") return ServerState::Full;
+  return std::nullopt;
+}
+
+enum class SignInQueueSwitchSource {
+  ROW,
+  FALLBACK,
+};
+
+inline constexpr std::string_view toString(SignInQueueSwitchSource v) {
+  switch (v) {
+    case SignInQueueSwitchSource::ROW: return "ROW";
+    case SignInQueueSwitchSource::FALLBACK: return "FALLBACK";
+  }
+  return "";
+}
+
+inline std::optional<SignInQueueSwitchSource> signInQueueSwitchSourceFromString(std::string_view s) {
+  if (s == "ROW") return SignInQueueSwitchSource::ROW;
+  if (s == "FALLBACK") return SignInQueueSwitchSource::FALLBACK;
   return std::nullopt;
 }
 

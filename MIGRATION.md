@@ -3,6 +3,12 @@
 CrowdyPy is pre-1.0. Within a minor line, patch releases keep source compatibility; each
 new minor may change the API. Read the section for every minor you skip.
 
+## 0.46.0
+
+Nothing in your code has to change: 0.46.0 adds AI agent authentication, authorization, and visibility
+(`client.agents`, `apps.set_agent_policy`, `managed_players.list(is_agent=...)`, and public `isAgent`
+fields; requires Application API v2.108.0). Vendors CrowdyCPP 0.100.0 and pins CrowdyJS 18.46.1.
+
 ## 0.45.0
 
 Nothing in your code has to change: 0.45.0 adds calls and changes none, and a program written for 0.44.1

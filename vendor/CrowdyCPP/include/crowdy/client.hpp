@@ -22,6 +22,7 @@
 #include "crowdy/domains/groups.hpp"
 #include "crowdy/domains/grids.hpp"
 #include "crowdy/domains/portal.hpp"
+#include "crowdy/domains/agents.hpp"
 #include "crowdy/domains/safety.hpp"
 #include "crowdy/domains/server_status.hpp"
 #include "crowdy/domains/users.hpp"
@@ -311,6 +312,8 @@ class CrowdyClient {
     return *crowdyStudioGitHub_;
   }
 #endif
+  /// AI agent registration, revocable `cka_` credentials, and headless sign-in (`signIn`).
+  domains::AgentsAPI& agents() { return *agents_; }
   domains::PlatformAPI& platform() { return *platform_; }
   /// Agentic Crowdy Studio policy, sanitized usage, provider-data consent,
   /// the live-modding check and the model list: what a Studio dock asks. The
@@ -560,6 +563,7 @@ class CrowdyClient {
   std::unique_ptr<domains::AuthAPI> authApi_;
   std::unique_ptr<domains::UsersAPI> users_;
   std::unique_ptr<domains::PortalAPI> portal_;
+  std::unique_ptr<domains::AgentsAPI> agents_;
   std::unique_ptr<domains::ServerStatusAPI> serverStatus_;
   std::unique_ptr<domains::ChunksAPI> chunks_;
   std::unique_ptr<domains::VoxelsAPI> voxels_;

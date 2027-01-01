@@ -108,6 +108,7 @@ CROWDYJS_METHODS: dict[type[Domain], list[str]] = {
         "create",
         "update",
         "archive",
+        "setAgentPolicy",
     ],
     BillingAPI: [
         "walletBalance",
@@ -614,6 +615,23 @@ CASES: list[Case] = [
         "ArchiveApp",
         {"appId": "42"},
         {"appId": "42", "status": "ARCHIVED"},
+    ),
+    Case(
+        AppsAPI,
+        "set_agent_policy",
+        (
+            inputs.SetAppAgentPolicyInput(
+                app_id="42", allow_org_agents=True, allow_external_agents=True
+            ),
+        ),
+        "SetAppAgentPolicy",
+        {"input": {"appId": "42", "allowOrgAgents": True, "allowExternalAgents": True}},
+        {
+            "appId": "42",
+            "allowOrgAgents": True,
+            "allowExternalAgents": True,
+            "agentDefaultTierId": None,
+        },
     ),
     # -- billing ---------------------------------------------------------------------
     Case(BillingAPI, "wallet_balance", (12,), "WalletBalance", {"orgId": "12"}, WALLET),

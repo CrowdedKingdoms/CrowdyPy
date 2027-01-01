@@ -206,6 +206,8 @@ _LAZY: dict[str, str] = {
     "HostAPI": "crowdypy.domains.host",
     "MarketplaceAPI": "crowdypy.domains.marketplace",
     "ManagedPlayersAPI": "crowdypy.domains.managed_players",
+    "AgentsAPI": "crowdypy.domains.agents",
+    "AGENT_CREDENTIAL_PREFIX": "crowdypy.domains.agents",
     "FleetSessionsAPI": "crowdypy.domains.fleet_sessions",
     "FleetSessionAnswer": "crowdypy.domains.fleet_sessions",
     "FleetServer": "crowdypy.domains.fleet_sessions",
@@ -382,6 +384,12 @@ if TYPE_CHECKING:
     )
     from crowdypy.domains.admin import (
         AdminAPI as AdminAPI,
+    )
+    from crowdypy.domains.agents import (
+        AGENT_CREDENTIAL_PREFIX as AGENT_CREDENTIAL_PREFIX,
+    )
+    from crowdypy.domains.agents import (
+        AgentsAPI as AgentsAPI,
     )
     from crowdypy.domains.app_access import (
         AppAccessAPI as AppAccessAPI,

@@ -544,6 +544,7 @@ CrowdyClient::CrowdyClient(ClientConfig config) : config_(std::move(config)) {
   authApi_ = std::make_unique<domains::AuthAPI>(gql_, auth_);
   users_ = std::make_unique<domains::UsersAPI>(gql_);
   portal_ = std::make_unique<domains::PortalAPI>(gql_, auth_, *crypto_);
+  agents_ = std::make_unique<domains::AgentsAPI>(gql_, portal_.get());
   platform_ = std::make_unique<domains::PlatformAPI>(gql_);
 
   serverStatus_ = std::make_unique<domains::ServerStatusAPI>(gql_);
@@ -1022,6 +1023,7 @@ CrowdyClient& CrowdyClient::operator=(CrowdyClient&& other) noexcept {
   authApi_ = std::move(other.authApi_);
   users_ = std::move(other.users_);
   portal_ = std::move(other.portal_);
+  agents_ = std::move(other.agents_);
   serverStatus_ = std::move(other.serverStatus_);
   chunks_ = std::move(other.chunks_);
   voxels_ = std::move(other.voxels_);

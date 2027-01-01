@@ -166,6 +166,20 @@ FleetSession = "AsyncFleetSession"
 "query.userTierAccess" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "query.usersConnection" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
 "query.usersPaginated" = { kind = "browser-exclusion", reason = "super-admin or operator only; the SDK wraps nothing for platform roles (tooling calls it directly)" }
+"query.apiCallLimit" = { kind = "browser-exclusion", reason = "operator/Studio API-call-limit policy read; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.apiUsageMeasure" = { kind = "browser-exclusion", reason = "operator/Studio billing policy read; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.orgApiCallLimit" = { kind = "browser-exclusion", reason = "operator/Studio API-call-limit policy read; neither CrowdyJS nor CrowdyCPP wraps it" }
+"mutation.setApiCallLimit" = { kind = "browser-exclusion", reason = "operator-only API-call-limit policy mutation; the SDK wraps nothing for platform roles" }
+"mutation.setApiUsageMeasure" = { kind = "browser-exclusion", reason = "operator-only billing policy mutation; the SDK wraps nothing for platform roles" }
+"mutation.setOrgApiCallLimit" = { kind = "browser-exclusion", reason = "operator-only API-call-limit policy mutation; the SDK wraps nothing for platform roles" }
+"mutation.setServerCallBilling" = { kind = "browser-exclusion", reason = "operator-only billing policy mutation; the SDK wraps nothing for platform roles" }
+"query.appMemberRoles" = { kind = "browser-exclusion", reason = "Studio app-moderator role read; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.appModerationActions" = { kind = "browser-exclusion", reason = "Studio moderation audit read; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.appPlayerModerationLookup" = { kind = "browser-exclusion", reason = "Studio moderation lookup; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.appTebexSeats" = { kind = "browser-exclusion", reason = "Studio/server Tebex package map; neither CrowdyJS nor CrowdyCPP wraps it" }
+"query.appTebexWebhookEvents" = { kind = "browser-exclusion", reason = "Studio Tebex receipt log; neither CrowdyJS nor CrowdyCPP wraps it" }
+"mutation.setAppMemberRoles" = { kind = "browser-exclusion", reason = "Studio app-moderator role mutation; neither CrowdyJS nor CrowdyCPP wraps it" }
+"mutation.unrevokeAppAccess" = { kind = "browser-exclusion", reason = "Studio moderation access restoration; neither CrowdyJS nor CrowdyCPP wraps it" }
 
 [classes]
 # CrowdyJS public classes with no CrowdyPy counterpart.
