@@ -4,7 +4,7 @@ Every GraphQL input object as a msgspec Struct. Attributes are snake_case and en
 under their GraphQL names; an attribute left at UNSET is omitted from the request,
 which is how the API tells 'not provided' from an explicit null.
 
-schema.gql sha256: d50fb7916d85b286312524ae951a0676f090d728a21f60b6a81037784ac485a7
+schema.gql sha256: 9a782c27b3bbcff30be46773aeaaa96ed06b2c0ab90738d53b65c39f6d1543f8
 """
 
 from __future__ import annotations
@@ -14,13 +14,20 @@ from typing import Any
 import msgspec
 from msgspec import UNSET, UnsetType
 
-from crowdypy._generated.enums import AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, SeatState, ServerState, SignInQueueSwitchSource, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
+from crowdypy._generated.enums import AgentAccessMode, AgentCommandKind, AgentCommandPriority, AgentCommandStatus, AgentHeartbeatMode, AllowancePeriod, AppDeploymentTarget, AppRuntimeStatus, AppStatus, AppVisibility, CheckoutPurpose, CheckoutStatus, CodeAdmissionMode, CodeAdmissionSubjectKind, CommScope, ContactRequestDirection, ContactState, CrmSyncMode, CrowdyStudioAgentApprovalStatus, CrowdyStudioAgentEventType, CrowdyStudioAgentLeaseStatus, CrowdyStudioAgentLeaseType, CrowdyStudioAgentMode, CrowdyStudioAgentPolicyKind, CrowdyStudioAgentRiskClass, CrowdyStudioAgentRunStatus, CrowdyStudioAgentSessionStatus, CrowdyStudioAgentToolCallStatus, CrowdyStudioAgentToolExecutor, CrowdyStudioAgentToolResultStatus, CrowdyStudioAgentToolRisk, CrowdyStudioCommonStatus, CrowdyStudioFileProvenance, CrowdyStudioGitHubBindInitial, CrowdyStudioGitHubLayoutKind, CrowdyStudioImportSource, CrowdyStudioPairingPreference, CrowdyStudioProjectSource, CrowdyStudioTarget, DatacenterServingStatus, ExecModScope, FreeTierLevel, GridClaimPolicy, GridOwnerKind, GridTenure, HostedGamePublishState, HostedGameStatus, LegalAcceptanceMethod, ManagedPlayerDeletion, ParentalConsentFeature, ParentalConsentRequestStatus, PaymentProvider, PlayerCodeAcquisitionMode, PlayerCodeAdmissionState, PlayerCodeLicenseMode, PlayerCodeListingStatus, PlayerCodeOwnerKind, PriceBandBasis, ProjectLogicLocation, ProjectProfileStatus, ProjectStage, ProjectWorldShape, RateScope, SafetyCaptureStatus, SafetyReportReason, SafetyReportStatus, SeatState, ServerState, SignInQueueSwitchSource, TierAccessMode, TierAccessRuleKind, TierAccessStatus, TierAccessStoredMode, UdpErrorCode
 
 
 class AcceptedDocumentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'document_id': 'documentId'}):
     'A document the player accepted: its id and the version they saw.'
     document_id: str
     version: str
+
+
+class AckAgentCommandInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'command_id': 'commandId', 'result_summary': 'resultSummary'}):
+    'Acknowledge or update the execution status of a polled remote command.'
+    command_id: str
+    status: AgentCommandStatus
+    result_summary: str | None | UnsetType = UNSET
 
 
 class ActorFilterInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'avatar_id': 'avatarId'}):
@@ -652,6 +659,16 @@ class GetVoxelListInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename
     coordinates: ChunkCoordinatesInput
 
 
+class GrantAgentControllerInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'controller_user_id': 'controllerUserId', 'app_id': 'appId'}):
+    'Grant or update an ALLOWLIST controller entry for an AI agent by controllerUserId or exact gamertag.'
+    agent_user_id: str
+    controller_user_id: str | None | UnsetType = UNSET
+    gamertag: str | None | UnsetType = UNSET
+    disambiguation: str | None | UnsetType = UNSET
+    app_id: str | None | UnsetType = UNSET
+    scopes: list[str]
+
+
 class GrantAppAccessInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'user_id': 'userId', 'tier_id': 'tierId', 'granted_by': 'grantedBy', 'idempotency_key': 'idempotencyKey'}):
     'Input for granting a user access to an app, optionally on a specific tier.'
     app_id: str
@@ -892,6 +909,19 @@ class ReinstateOrganizationInput(msgspec.Struct, kw_only=True, omit_defaults=Tru
     reason: str
 
 
+class ReportAgentHeartbeatInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'active_task': 'activeTask', 'active_skill': 'activeSkill', 'position_json': 'positionJson', 'vitals_json': 'vitalsJson', 'top_inventory_json': 'topInventoryJson', 'waypoints_json': 'waypointsJson', 'runner_version': 'runnerVersion'}):
+    'Publish a live telemetry heartbeat from an authenticated AI agent runner.'
+    mode: AgentHeartbeatMode
+    active_task: str | None | UnsetType = UNSET
+    active_skill: str | None | UnsetType = UNSET
+    progress: str | None | UnsetType = UNSET
+    position_json: str | None | UnsetType = UNSET
+    vitals_json: str | None | UnsetType = UNSET
+    top_inventory_json: str | None | UnsetType = UNSET
+    waypoints_json: str | None | UnsetType = UNSET
+    runner_version: str | None | UnsetType = UNSET
+
+
 class RequestLoginLinkInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'redirect_uri': 'redirectUri'}):
     'Request an emailed magic-link to sign in (passwordless).'
     email: str
@@ -910,6 +940,13 @@ class RetireOrganizationInput(msgspec.Struct, kw_only=True, omit_defaults=True, 
     reason: str
     acknowledge_frozen_balance: bool | None | UnsetType = UNSET
     acknowledge_probe_infrastructure: bool | None | UnsetType = UNSET
+
+
+class RevokeAgentControllerInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'controller_user_id': 'controllerUserId', 'app_id': 'appId'}):
+    'Revoke a delegated controller entry from an AI agent.'
+    agent_user_id: str
+    controller_user_id: str
+    app_id: str | None | UnsetType = UNSET
 
 
 class RevokeGridPermissionsInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId', 'grid_id': 'gridId', 'user_id': 'userId', 'permission_keys': 'permissionKeys', 'idempotency_key': 'idempotencyKey'}):
@@ -1004,6 +1041,34 @@ class SeatOfPlanInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={
     seat_no: int
     holder_user_id: str | None | UnsetType = UNSET
     plan_key: str | None | UnsetType = UNSET
+
+
+class SendAgentCommandInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'app_id': 'appId', 'payload_json': 'payloadJson'}):
+    'Send a remote command to an AI agent from Studio or an authorized game session.'
+    agent_user_id: str
+    app_id: str | None | UnsetType = UNSET
+    kind: AgentCommandKind
+    priority: AgentCommandPriority | None | UnsetType = UNSET
+    payload_json: str | None | UnsetType = UNSET
+    source: str | None | UnsetType = UNSET
+
+
+class SetAgentAccessModeInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'access_mode': 'accessMode', 'access_app_id': 'accessAppId', 'access_group_id': 'accessGroupId', 'friends_scopes': 'friendsScopes', 'group_scopes': 'groupScopes', 'public_scopes': 'publicScopes'}):
+    'Configure an AI agent’s controller access mode and mode-level scopes.'
+    agent_user_id: str
+    access_mode: AgentAccessMode
+    access_app_id: str | None | UnsetType = UNSET
+    access_group_id: str | None | UnsetType = UNSET
+    friends_scopes: list[str] | None | UnsetType = UNSET
+    group_scopes: list[str] | None | UnsetType = UNSET
+    public_scopes: list[str] | None | UnsetType = UNSET
+
+
+class SetAgentSpendCapInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'agent_user_id': 'agentUserId', 'daily_limit_microusd': 'dailyLimitMicrousd', 'monthly_limit_microusd': 'monthlyLimitMicrousd'}):
+    'Set or clear optional per-agent UTC-day and UTC-month model spend caps in micro-USD (1,000,000 = $1).'
+    agent_user_id: str
+    daily_limit_microusd: str | None | UnsetType = UNSET
+    monthly_limit_microusd: str | None | UnsetType = UNSET
 
 
 class SetAllowancePoolInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'effective_from': 'effectiveFrom'}):
@@ -1208,6 +1273,12 @@ class SetMemberRolesInput(msgspec.Struct, kw_only=True, omit_defaults=True, rena
     group_id: str
     user_id: str
     role_ids: list[str]
+
+
+class SetMyModelProviderConsentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'app_id': 'appId'}):
+    'Record or revoke model provider-data consent for one app from an adult human identity session.'
+    app_id: str
+    consented: bool
 
 
 class SetOrgApiCallLimitInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'org_id': 'orgId', 'calls_per_minute': 'callsPerMinute'}):
@@ -1528,12 +1599,15 @@ class UpdateManagedPlayerInput(msgspec.Struct, kw_only=True, omit_defaults=True,
     disabled: bool | None | UnsetType = UNSET
 
 
-class UpdateMyAgentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'user_id': 'userId'}):
+class UpdateMyAgentInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'user_id': 'userId', 'default_model': 'defaultModel'}):
     'Update a person-owned AI agent’s display name or disable/enable state.'
     user_id: str
     gamertag: str | None | UnsetType = UNSET
     disambiguation: str | None | UnsetType = UNSET
     disabled: bool | None | UnsetType = UNSET
+    description: str | None | UnsetType = UNSET
+    default_model: str | None | UnsetType = UNSET
+    paused: bool | None | UnsetType = UNSET
 
 
 class UpdateOrgRoleInput(msgspec.Struct, kw_only=True, omit_defaults=True, rename={'role_name': 'roleName'}):
@@ -1609,6 +1683,7 @@ class VoxelUpdateSelectionInput(msgspec.Struct, kw_only=True, omit_defaults=True
 
 __all__ = [
     'AcceptedDocumentInput',
+    'AckAgentCommandInput',
     'ActorFilterInput',
     'ActorUpdateRequestInput',
     'AddTierAccessRuleInput',
@@ -1688,6 +1763,7 @@ __all__ = [
     'GetChunkLodsInput',
     'GetChunksByDistanceInput',
     'GetVoxelListInput',
+    'GrantAgentControllerInput',
     'GrantAppAccessInput',
     'GrantGridPermissionsInput',
     'GrantSeatPlanInput',
@@ -1718,9 +1794,11 @@ __all__ = [
     'RegisterOrgSigningKeyInput',
     'RegisterUserInput',
     'ReinstateOrganizationInput',
+    'ReportAgentHeartbeatInput',
     'RequestLoginLinkInput',
     'ResetPasswordInput',
     'RetireOrganizationInput',
+    'RevokeAgentControllerInput',
     'RevokeGridPermissionsInput',
     'RevokeGroupFromGridInput',
     'RollbackVoxelUpdatesInput',
@@ -1729,6 +1807,9 @@ __all__ = [
     'SaveCrowdyStudioProjectInput',
     'SaveCrowdyStudioProjectMetadataInput',
     'SeatOfPlanInput',
+    'SendAgentCommandInput',
+    'SetAgentAccessModeInput',
+    'SetAgentSpendCapInput',
     'SetAllowancePoolInput',
     'SetApiCallLimitInput',
     'SetApiUsageMeasureInput',
@@ -1753,6 +1834,7 @@ __all__ = [
     'SetHostedGameListingInput',
     'SetLegalHoldInput',
     'SetMemberRolesInput',
+    'SetMyModelProviderConsentInput',
     'SetOrgApiCallLimitInput',
     'SetOrgComputeCeilingInput',
     'SetOrgFreeTierAgreementInput',
